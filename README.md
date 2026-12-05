@@ -5,7 +5,7 @@
 - 🌐 **Live Interactive Web App:** [https://aresnav.vercel.app/](https://aresnav.vercel.app/)
 - 🎬 **3-Minute Demo Video:** [https://youtu.be/DsmS7NwDN50](https://youtu.be/DsmS7NwDN50)
 - 🏆 **Challenge:** Interplanetary Survival Guide: Martian Map (2026 NASA Space Apps Challenge)
-- 👩‍🚀 **Team:** Gujju SpaceTech (`DipalPatel`)
+- 👩‍🚀 **Team:** Gujju SpaceTech 
 
 ---
 
