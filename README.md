@@ -2,7 +2,7 @@
 
 **AresNav** is a hyperlocalized, multi-layered Extra-Vehicular Activity (EVA) navigation and mission planning system built for the first human explorers on Mars. While regional tools like JPL's Mars Trek are designed for global planning, AresNav integrates orbital topography, rover science targets, surface weather, UHF line-of-sight telemetry, and live space weather alerts from five NASA missions into a unified tactical interface and **Spacesuit Helmet Visor HUD**—empowering astronauts to plan safe traverses and autonomously re-route to shelters during sudden solar or dust storms without waiting ~28 minutes for Earth commands.
 
-- 🌐 **Live Interactive Web App:** [https://vercel.app](https://vercel.app)
+- 🌐 **Live Interactive Web App:** [https://aresnav.vercel.app/](https://aresnav.vercel.app/)
 - 🎬 **3-Minute Demo Video:** [https://youtu.be/DsmS7NwDN50](https://youtu.be/DsmS7NwDN50)
 - 🏆 **Challenge:** Interplanetary Survival Guide: Martian Map (2026 NASA Space Apps Challenge)
 - 👩‍🚀 **Team:** Gujju SpaceTech (`DipalPatel`)
