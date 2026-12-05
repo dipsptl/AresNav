@@ -1,37 +1,53 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  BatteryCharging,
-  Bot,
-  Clock,
-  Compass,
   Database,
   Download,
+  Flame,
   FlaskConical,
-  MapPin,
+  Mic,
+  MicOff,
+  Monitor,
   Mountain,
   Pause,
   Play,
+  Printer,
   Radiation,
-  Radio,
   RotateCcw,
   Route,
   SatelliteDish,
   ScanEye,
   ShieldCheck,
   Square,
+  Sun,
+  Users,
   Volume2,
   VolumeX,
   Wind,
+  X,
 } from 'lucide-react';
-import { ElevationProfileChart } from './components/ElevationProfileChart';
 import { HelmetVisorOverlay } from './components/HelmetVisorOverlay';
+import { LiveMarsIntelDrawer } from './components/LiveMarsIntelDrawer';
 import { MarsMapCanvas } from './components/MarsMapCanvas';
+import { MissionBriefModal } from './components/MissionBriefModal';
 import {
   CALIBRATED_DONKI_FALLBACK,
   NasaDataSourcesDrawer,
 } from './components/NasaDataSourcesDrawer';
+import {
+  PITCH_DURATION_MS,
+  PitchCaptionBanner,
+  formatMmSs,
+} from './components/PitchCaptionBanner';
+import { TelemetryAnalyticsView } from './components/TelemetryAnalyticsView';
 import { TransparentLogo } from './components/TransparentLogo';
+import {
+  CURATED_PERSEVERANCE_PHOTOS,
+  DEFAULT_PERSEVERANCE_STATS,
+  fetchLatestPerseverancePhotos,
+  type PerseveranceMissionStats,
+  type PerseverancePhoto,
+} from './utils/nasaMarsFeed';
 import {
   LANDING_ZONE_LIST,
   LANDING_ZONES,
@@ -39,27 +55,42 @@ import {
   SUIT_STEEP_SLOPE_THRESHOLD_DEG,
 } from './data/marsZones';
 import type {
+  CollectedSample,
   DonkiFlareEvent,
   LandingZoneId,
   LayerId,
   MapClickMode,
   NormalizedCoord,
+  ScienceTarget,
 } from './types/mars';
 import {
   type HazardAlertState,
   computeEmergencyShelterRoute,
   computeUHFCommLinkLOS,
   computeUhfShadowGrid,
+  findBestRoverRelayProgress,
   generateComparativeRoutes,
   interpolateAlongRoute,
   normToMarsLatLon,
   sampleCellAt,
 } from './utils/pathfinding';
 import {
+  cancelAresSpeech,
   playKlaxonAlarm,
   playRadarPing,
   playTelemetryChirp,
+  speakAresCallout,
 } from './utils/missionAudio';
+import {
+  buildCollectedSample,
+  computeDiurnalMarsState,
+  computeRoverHazcamTelemetry,
+  computeSamplePayloadImpact,
+} from './utils/marsPhysics';
+import {
+  type PitchRecordingSession,
+  startTabPitchCapture,
+} from './utils/pitchRecorder';
 
 export default function App() {
   const [zoneId, setZoneId] = useState<LandingZoneId>('jezero');
@@ -92,14 +123,47 @@ export default function App() {
   const [hazardAlert, setHazardAlert] = useState<HazardAlertState | null>(null);
   const [emergencyOrigin, setEmergencyOrigin] = useState<NormalizedCoord | null>(null);
   const [dataDrawerOpen, setDataDrawerOpen] = useState(false);
+  const [marsIntelDrawerOpen, setMarsIntelDrawerOpen] = useState(false);
   const [bgFailed, setBgFailed] = useState(false);
   const [exportConfirmed, setExportConfirmed] = useState(false);
   const [visorHudActive, setVisorHudActive] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [missionBriefOpen, setMissionBriefOpen] = useState(false);
+  const [solBaseHours, setSolBaseHours] = useState<number>(13.5);
+  const [eva2LagHold, setEva2LagHold] = useState(false);
+  const [umbilicalShared, setUmbilicalShared] = useState(false);
+  const [collectedSamples, setCollectedSamples] = useState<CollectedSample[]>([]);
+  const [activeTab, setActiveTab] = useState<'tactical' | 'analytics'>('tactical');
+  const [mobileNoticeDismissed, setMobileNoticeDismissed] = useState(false);
+
+  // Always-visible Scout Rover & Manual DRIVE ROVER teleoperation state
+  const [driveRoverActive, setDriveRoverActive] = useState(false);
+  const [manualRoverPos, setManualRoverPos] = useState<NormalizedCoord | null>(null);
+  const [manualRoverHeadingRad, setManualRoverHeadingRad] = useState<number | null>(null);
+  const [manualRoverTrail, setManualRoverTrail] = useState<NormalizedCoord[]>([]);
+  const [dpadDir, setDpadDir] = useState<{ x: number; y: number } | null>(null);
+  const [isManualMoving, setIsManualMoving] = useState(false);
+  const pressedKeysRef = useRef<Set<string>>(new Set());
+
   const [demoActive, setDemoActive] = useState(false);
   const [demoElapsedMs, setDemoElapsedMs] = useState(0);
   const demoStartTimeRef = useRef<number>(0);
   const triggeredDemoStepRef = useRef<number>(0);
+
+  // 35-Second Automated NASA Pitch Video Recorder & Choreographed Showcase
+  const [pitchActive, setPitchActive] = useState(false);
+  const [pitchRecording, setPitchRecording] = useState(false);
+  const [pitchElapsedMs, setPitchElapsedMs] = useState(0);
+  const [pitchNotice, setPitchNotice] = useState<{
+    kind: 'error' | 'saved';
+    text: string;
+    canFallbackPreview?: boolean;
+  } | null>(null);
+  const pitchSessionRef = useRef<PitchRecordingSession | null>(null);
+  const pitchStartTimeRef = useRef<number>(0);
+  const pitchStepRef = useRef<number>(0);
+  const pitchRelayCoordRef = useRef<NormalizedCoord>({ x: 0.46, y: 0.27 });
 
   // Shared live NASA DONKI space weather feed
   const [donkiStatus, setDonkiStatus] = useState<'idle' | 'loading' | 'live' | 'cached'>('idle');
@@ -141,9 +205,23 @@ export default function App() {
     }
   }, []);
 
+  // Shared live NASA Mars 2020 Perseverance Rover Photos feed
+  const [roverPhotosStatus, setRoverPhotosStatus] = useState<'idle' | 'loading' | 'live' | 'cached'>('idle');
+  const [roverPhotos, setRoverPhotos] = useState<PerseverancePhoto[]>(CURATED_PERSEVERANCE_PHOTOS);
+  const [roverStats, setRoverStats] = useState<PerseveranceMissionStats>(DEFAULT_PERSEVERANCE_STATS);
+
+  const queryLivePerseverance = useCallback(async () => {
+    setRoverPhotosStatus('loading');
+    const result = await fetchLatestPerseverancePhotos();
+    setRoverPhotos(result.photos);
+    setRoverStats(result.stats);
+    setRoverPhotosStatus(result.status);
+  }, []);
+
   useEffect(() => {
     void queryLiveDonki();
-  }, [queryLiveDonki]);
+    void queryLivePerseverance();
+  }, [queryLiveDonki, queryLivePerseverance]);
 
   const handleSelectZone = (nextId: LandingZoneId) => {
     playRadarPing(soundEnabled);
@@ -160,6 +238,44 @@ export default function App() {
     setUsedBatteryBeforeDivert(0);
     setElapsedMinBeforeDivert(0);
     setDistanceBeforeDivertKm(0);
+    setCollectedSamples([]);
+    setUmbilicalShared(false);
+    setEva2LagHold(false);
+    setDriveRoverActive(false);
+    setManualRoverPos(null);
+    setManualRoverHeadingRad(null);
+    setManualRoverTrail([]);
+    setDpadDir(null);
+    setIsManualMoving(false);
+    speakAresCallout(`Switching orbital telemetry to ${nextZone.name}.`, voiceEnabled);
+  };
+
+  const handleJumpToLandmark = (nextId: LandingZoneId, landmarkCoord?: NormalizedCoord) => {
+    playRadarPing(soundEnabled);
+    const nextZone = LANDING_ZONES[nextId];
+    setZoneId(nextId);
+    setStartCoord(nextZone.defaultStart);
+    setTargetCoord(landmarkCoord ?? nextZone.defaultTarget);
+    setActiveTab('tactical');
+    setIsSimulating(false);
+    setIsPaused(false);
+    setProgressRatio(0);
+    setHazardAlert(null);
+    setEmergencyOrigin(null);
+    setUsedO2BeforeDivert(0);
+    setUsedBatteryBeforeDivert(0);
+    setElapsedMinBeforeDivert(0);
+    setDistanceBeforeDivertKm(0);
+    setCollectedSamples([]);
+    setUmbilicalShared(false);
+    setEva2LagHold(false);
+    setDriveRoverActive(false);
+    setManualRoverPos(null);
+    setManualRoverHeadingRad(null);
+    setManualRoverTrail([]);
+    setDpadDir(null);
+    setIsManualMoving(false);
+    speakAresCallout(`Targeting Martian landmark in ${nextZone.name}.`, voiceEnabled);
   };
 
   const comparativeRoutes = useMemo(
@@ -183,15 +299,162 @@ export default function App() {
     [zone, startCoord]
   );
 
-  const commLinkStatus = useMemo(
-    () => computeUHFCommLinkLOS(zone, startCoord, activeRoute, hazardAlert),
-    [zone, startCoord, activeRoute, hazardAlert]
-  );
-
   const interpolated = useMemo(
     () => interpolateAlongRoute(activeRoute, progressRatio),
     [activeRoute, progressRatio]
   );
+
+  const directCommCheck = useMemo(
+    () => computeUHFCommLinkLOS(zone, startCoord, activeRoute, hazardAlert),
+    [zone, startCoord, activeRoute, hazardAlert]
+  );
+
+  const bestRelayProgress = useMemo(() => {
+    if (directCommCheck.status !== 'SHADOW') return null;
+    return findBestRoverRelayProgress(zone, startCoord, activeRoute);
+  }, [zone, startCoord, activeRoute, directCommCheck.status]);
+
+  // Parked position clearly visible beside START BASE (>=45px separation from EVA-1)
+  const parkedRoverPos = useMemo<NormalizedCoord>(
+    () => ({
+      x:
+        startCoord.x > 0.82
+          ? Math.max(0.05, startCoord.x - 0.068)
+          : Math.min(0.95, startCoord.x + 0.068),
+      y:
+        startCoord.y < 0.16
+          ? Math.min(0.95, startCoord.y + 0.052)
+          : Math.max(0.05, startCoord.y - 0.052),
+    }),
+    [startCoord.x, startCoord.y]
+  );
+
+  const parkedRoverHeadingRad = useMemo(
+    () => Math.atan2(targetCoord.y - parkedRoverPos.y, targetCoord.x - parkedRoverPos.x),
+    [targetCoord.x, targetCoord.y, parkedRoverPos.x, parkedRoverPos.y]
+  );
+
+  // Scout Rover companion (Manual teleop when DRIVE ROVER is active, otherwise autonomous 200m lead + ridge UHF relay)
+  const scoutRoverState = useMemo(() => {
+    const leadKm = 0.2; // 200 meters ahead
+    const leadRatio = Math.min(0.22, leadKm / Math.max(0.25, activeRoute.distanceKm));
+    let scoutProgress = Math.min(1, progressRatio + leadRatio);
+
+    const simTraverseActive = isSimulating || (progressRatio > 0 && progressRatio < 1);
+    if (
+      !driveRoverActive &&
+      simTraverseActive &&
+      bestRelayProgress !== null &&
+      scoutProgress >= bestRelayProgress &&
+      progressRatio >= bestRelayProgress - 0.05
+    ) {
+      scoutProgress = bestRelayProgress;
+    }
+
+    const useManualCoord =
+      driveRoverActive || (manualRoverPos !== null && !isSimulating && progressRatio === 0);
+    const scoutInterp = interpolateAlongRoute(activeRoute, scoutProgress);
+
+    const roverX = useManualCoord
+      ? (manualRoverPos ?? parkedRoverPos).x
+      : simTraverseActive
+      ? scoutInterp.x
+      : parkedRoverPos.x;
+    const roverY = useManualCoord
+      ? (manualRoverPos ?? parkedRoverPos).y
+      : simTraverseActive
+      ? scoutInterp.y
+      : parkedRoverPos.y;
+    const roverHeading = useManualCoord
+      ? (manualRoverHeadingRad ?? parkedRoverHeadingRad)
+      : simTraverseActive
+      ? scoutInterp.headingRad
+      : parkedRoverHeadingRad;
+
+    const active = driveRoverActive || simTraverseActive;
+    const isMoving = driveRoverActive ? isManualMoving : simTraverseActive && !isPaused;
+    const scoutCell = sampleCellAt(zone, { x: roverX, y: roverY }, hazardAlert);
+    const isClear =
+      scoutCell.slopeDeg <= SUIT_STEEP_SLOPE_THRESHOLD_DEG &&
+      scoutCell.radiationMsVPerHr <= 0.45 &&
+      scoutCell.windSpeedMs <= 16;
+
+    const hazcam = computeRoverHazcamTelemetry(
+      zone,
+      { x: roverX, y: roverY },
+      roverHeading,
+      isMoving,
+      hazardAlert
+    );
+
+    return {
+      active,
+      isMoving,
+      progressRatio: scoutProgress,
+      x: roverX,
+      y: roverY,
+      headingRad: roverHeading,
+      slopeDeg: scoutCell.slopeDeg,
+      radiationMsVPerHr: scoutCell.radiationMsVPerHr,
+      isClear,
+      statusLabel: isClear ? 'SCOUT CLEAR' : 'HAZARD DETECTED',
+      hazcam,
+    };
+  }, [
+    activeRoute,
+    progressRatio,
+    zone,
+    hazardAlert,
+    isSimulating,
+    isPaused,
+    bestRelayProgress,
+    driveRoverActive,
+    manualRoverPos,
+    manualRoverHeadingRad,
+    parkedRoverPos,
+    parkedRoverHeadingRad,
+    isManualMoving,
+  ]);
+
+  const commLinkStatus = useMemo(
+    () =>
+      computeUHFCommLinkLOS(
+        zone,
+        startCoord,
+        activeRoute,
+        hazardAlert,
+        {
+          active: scoutRoverState.active,
+          x: scoutRoverState.x,
+          y: scoutRoverState.y,
+        },
+        { x: interpolated.x, y: interpolated.y }
+      ),
+    [
+      zone,
+      startCoord,
+      activeRoute,
+      hazardAlert,
+      scoutRoverState.active,
+      scoutRoverState.x,
+      scoutRoverState.y,
+      interpolated.x,
+      interpolated.y,
+    ]
+  );
+
+  const prevRelayActiveRef = useRef(false);
+  useEffect(() => {
+    const isNowRelay = Boolean(commLinkStatus.relayActive);
+    if (isNowRelay && !prevRelayActiveRef.current) {
+      playTelemetryChirp(soundEnabled);
+      speakAresCallout(
+        'Scout Rover positioned on elevated ridge. Mobile UHF radio relay locked, strong link restored.',
+        voiceEnabled
+      );
+    }
+    prevRelayActiveRef.current = isNowRelay;
+  }, [commLinkStatus.relayActive, soundEnabled, voiceEnabled]);
 
   const liveCell = useMemo(
     () => sampleCellAt(zone, { x: interpolated.x, y: interpolated.y }, hazardAlert),
@@ -208,55 +471,116 @@ export default function App() {
   const currentDistanceKm = distanceBeforeDivertKm + interpolated.distanceKm;
   const currentRemainingKm = Math.max(0, activeRoute.distanceKm - interpolated.distanceKm);
 
+  // Martian Diurnal Thermal Physics (Sol Clock advancing with EVA duration)
+  const diurnalState = useMemo(
+    () => computeDiurnalMarsState(solBaseHours + currentElapsedMin / 60, zone.ambientTempC + 63),
+    [solBaseHours, currentElapsedMin, zone.ambientTempC]
+  );
+
+  // Science Sample Collection Payload Mass Physics (+2.5 kg per sample)
+  const samplePayloadImpact = useMemo(
+    () => computeSamplePayloadImpact(collectedSamples.length),
+    [collectedSamples.length]
+  );
+
   const currentO2ConsumedPct = Math.min(
     100,
-    usedO2BeforeDivert + progressRatio * activeRoute.oxygenRequiredPct
+    usedO2BeforeDivert +
+      progressRatio * activeRoute.oxygenRequiredPct * samplePayloadImpact.o2RateMultiplier
   );
   const currentBatteryConsumedPct = Math.min(
     100,
-    usedBatteryBeforeDivert + progressRatio * activeRoute.batteryDrainPct
+    usedBatteryBeforeDivert +
+      progressRatio * activeRoute.batteryDrainPct * diurnalState.batteryDrainMultiplier
   );
 
-  const remainingO2Pct = Math.max(0, 100 - currentO2ConsumedPct);
+  const rawEva1O2Pct = Math.max(0, 100 - currentO2ConsumedPct);
+  const rawEva2O2Pct = Math.max(
+    0,
+    100 - (currentO2ConsumedPct * 1.18 + (hazardAlert?.active ? 8 : 0))
+  );
+
+  // Buddy Life-Support Umbilical Share equalizes O2 reserves when engaged
+  const avgCrewO2Pct = Number(((rawEva1O2Pct + rawEva2O2Pct) / 2).toFixed(1));
+  const remainingO2Pct = umbilicalShared ? avgCrewO2Pct : rawEva1O2Pct;
+  const eva2RemainingO2Pct = umbilicalShared ? avgCrewO2Pct : rawEva2O2Pct;
+
   const remainingBatteryPct = Math.max(0, 100 - currentBatteryConsumedPct);
+  const eva2RemainingBatteryPct = Math.max(0, 100 - currentBatteryConsumedPct * 1.07);
 
   const metabolicKcalHr = Math.round(
     245 +
       interpolated.slopeDeg * 8.5 +
       (liveCell.windSpeedMs > 12 ? 45 : 0) +
-      (isSimulating && !isPaused ? 35 : 0)
+      (isSimulating && !isPaused ? 35 : 0) +
+      samplePayloadImpact.extraKcalHr
   );
 
-  // Autonomous Scout Rover companion 200m ahead along active route during mission traverse
-  const scoutRoverState = useMemo(() => {
-    const leadKm = 0.2; // 200 meters ahead
-    const leadRatio = Math.min(0.22, leadKm / Math.max(0.25, activeRoute.distanceKm));
-    const scoutProgress = Math.min(1, progressRatio + leadRatio);
-    const scoutInterp = interpolateAlongRoute(activeRoute, scoutProgress);
-    const scoutCell = sampleCellAt(zone, { x: scoutInterp.x, y: scoutInterp.y }, hazardAlert);
-    const active = isSimulating || (progressRatio > 0 && progressRatio < 1);
-    const isClear =
-      scoutCell.slopeDeg <= SUIT_STEEP_SLOPE_THRESHOLD_DEG &&
-      scoutCell.radiationMsVPerHr <= 0.45 &&
-      scoutCell.windSpeedMs <= 16;
+  // Dual-Astronaut Buddy System: EVA-2 (Science Specialist) follows behind EVA-1
+  const eva2State = useMemo(() => {
+    const baseLagRatio = eva2LagHold
+      ? Math.min(0.35, 0.14 / Math.max(0.25, activeRoute.distanceKm) + 0.12)
+      : Math.min(0.06, 0.025 / Math.max(0.25, activeRoute.distanceKm));
+    const eva2Progress = Math.max(0, progressRatio - baseLagRatio);
+    const eva2Interp = interpolateAlongRoute(activeRoute, eva2Progress);
+    const eva2Cell = sampleCellAt(zone, { x: eva2Interp.x, y: eva2Interp.y }, hazardAlert);
+
+    const dxKm = (interpolated.x - eva2Interp.x) * zone.mapWidthKm;
+    const dyKm = (interpolated.y - eva2Interp.y) * zone.mapHeightKm;
+    const naturalSepMeters = Math.round(Math.hypot(dxKm, dyKm) * 1000);
+    const separationMeters = eva2LagHold
+      ? Math.max(118, naturalSepMeters)
+      : Math.max(12, naturalSepMeters);
 
     return {
-      active,
-      x: scoutInterp.x,
-      y: scoutInterp.y,
-      headingRad: scoutInterp.headingRad,
-      slopeDeg: scoutCell.slopeDeg,
-      radiationMsVPerHr: scoutCell.radiationMsVPerHr,
-      isClear,
-      statusLabel: isClear ? 'SCOUT CLEAR' : 'HAZARD DETECTED',
+      x: eva2Interp.x,
+      y: eva2Interp.y,
+      headingRad: eva2Interp.headingRad,
+      separationMeters,
+      proximityWarning: separationMeters > 100,
+      heartRateBpm: Math.round(
+        88 +
+          (isSimulating && !isPaused ? 12 : 0) +
+          (isSimulating ? Math.min(18, eva2Cell.slopeDeg * 0.6) : 0) +
+          (hazardAlert?.active ? 16 : 0) +
+          (eva2RemainingO2Pct < 25 ? 10 : 0)
+      ),
     };
-  }, [activeRoute, progressRatio, zone, hazardAlert, isSimulating]);
+  }, [
+    eva2LagHold,
+    activeRoute,
+    progressRatio,
+    zone,
+    hazardAlert,
+    interpolated.x,
+    interpolated.y,
+    isSimulating,
+    isPaused,
+    eva2RemainingO2Pct,
+  ]);
+
+  // Nearest uncollected Science / Ice POI within EVA-1 scan radius
+  const nearbySciencePoi = useMemo(() => {
+    if (!activeLayers.science) return null;
+    let best: ScienceTarget | null = null;
+    let bestDist = 0.12;
+    for (const target of zone.scienceTargets) {
+      if (collectedSamples.some((s) => s.targetId === target.id)) continue;
+      const d = Math.hypot(interpolated.x - target.x, interpolated.y - target.y);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = target;
+      }
+    }
+    return best;
+  }, [activeLayers.science, zone.scienceTargets, collectedSamples, interpolated.x, interpolated.y]);
 
   const heartRateBpm = Math.round(
     84 +
       (isSimulating && !isPaused ? 10 : 0) +
       (isSimulating ? Math.min(20, interpolated.slopeDeg * 0.65) : 0) +
-      (hazardAlert?.active ? 14 : 0)
+      (hazardAlert?.active ? 14 : 0) +
+      collectedSamples.length * 3
   );
 
   const lastFrameRef = useRef<number | null>(null);
@@ -312,7 +636,145 @@ export default function App() {
     setUsedBatteryBeforeDivert(0);
     setElapsedMinBeforeDivert(0);
     setDistanceBeforeDivertKm(0);
+    setUmbilicalShared(false);
+    setEva2LagHold(false);
+    setDriveRoverActive(false);
+    setManualRoverPos(null);
+    setManualRoverHeadingRad(null);
+    setManualRoverTrail([]);
+    setDpadDir(null);
+    setIsManualMoving(false);
   };
+
+  // Manual DRIVE ROVER toggle + WASD / Arrow Keys / On-Screen D-pad driving physics loop
+  const handleToggleDriveRover = useCallback(() => {
+    playTelemetryChirp(soundEnabled);
+    setDriveRoverActive((prev) => {
+      const next = !prev;
+      if (next) {
+        const startPt = { x: scoutRoverState.x, y: scoutRoverState.y };
+        setManualRoverPos((cur) => cur ?? startPt);
+        setManualRoverHeadingRad((cur) => cur ?? scoutRoverState.headingRad);
+        setManualRoverTrail((cur) => (cur.length > 0 ? cur : [startPt]));
+        speakAresCallout(
+          'Scout Rover manual teleoperation active. Use W A S D or arrow keys to scout terrain and establish UHF relay.',
+          voiceEnabled
+        );
+      } else {
+        setDpadDir(null);
+        setIsManualMoving(false);
+        pressedKeysRef.current.clear();
+      }
+      return next;
+    });
+  }, [soundEnabled, voiceEnabled, scoutRoverState.x, scoutRoverState.y, scoutRoverState.headingRad]);
+
+  useEffect(() => {
+    if (!driveRoverActive) {
+      pressedKeysRef.current.clear();
+      setIsManualMoving(false);
+      return;
+    }
+
+    const trackedKeys = new Set([
+      'w',
+      'a',
+      's',
+      'd',
+      'arrowup',
+      'arrowdown',
+      'arrowleft',
+      'arrowright',
+    ]);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (missionBriefOpen || dataDrawerOpen || marsIntelDrawerOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      const key = e.key.toLowerCase();
+      if (trackedKeys.has(key)) {
+        e.preventDefault();
+        pressedKeysRef.current.add(key);
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      pressedKeysRef.current.delete(key);
+    };
+
+    const handleBlur = () => {
+      pressedKeysRef.current.clear();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, [driveRoverActive, missionBriefOpen, dataDrawerOpen, marsIntelDrawerOpen]);
+
+  useEffect(() => {
+    if (!driveRoverActive) return;
+
+    let rafId = 0;
+    let lastTs: number | null = null;
+
+    const stepDrive = (now: number) => {
+      if (lastTs === null) lastTs = now;
+      const dt = Math.min(0.08, (now - lastTs) / 1000);
+      lastTs = now;
+
+      let vx = dpadDir?.x ?? 0;
+      let vy = dpadDir?.y ?? 0;
+      const keys = pressedKeysRef.current;
+      if (keys.has('w') || keys.has('arrowup')) vy -= 1;
+      if (keys.has('s') || keys.has('arrowdown')) vy += 1;
+      if (keys.has('a') || keys.has('arrowleft')) vx -= 1;
+      if (keys.has('d') || keys.has('arrowright')) vx += 1;
+
+      const mag = Math.hypot(vx, vy);
+      if (mag > 0.01) {
+        setIsManualMoving(true);
+        const nx = vx / mag;
+        const ny = vy / mag;
+        const heading = Math.atan2(ny, nx);
+        setManualRoverHeadingRad(heading);
+
+        setManualRoverPos((prevPos) => {
+          const base = prevPos ?? parkedRoverPos;
+          const cell = sampleCellAt(zone, base, hazardAlert);
+          const slopePenalty = cell.slopeDeg > SUIT_STEEP_SLOPE_THRESHOLD_DEG ? 0.52 : 1.0;
+          const speedPerSec = 0.14 * slopePenalty;
+          const nextPos = {
+            x: Math.max(0.025, Math.min(0.975, base.x + nx * speedPerSec * dt)),
+            y: Math.max(0.025, Math.min(0.975, base.y + ny * speedPerSec * dt)),
+          };
+
+          setManualRoverTrail((prevTrail) => {
+            const last = prevTrail[prevTrail.length - 1];
+            if (!last || Math.hypot(nextPos.x - last.x, nextPos.y - last.y) >= 0.009) {
+              const updated = [...prevTrail, nextPos];
+              return updated.length > 56 ? updated.slice(updated.length - 56) : updated;
+            }
+            return prevTrail;
+          });
+
+          return nextPos;
+        });
+      } else {
+        setIsManualMoving(false);
+      }
+
+      rafId = requestAnimationFrame(stepDrive);
+    };
+
+    rafId = requestAnimationFrame(stepDrive);
+    return () => cancelAnimationFrame(rafId);
+  }, [driveRoverActive, dpadDir, parkedRoverPos, zone, hazardAlert]);
 
   const handleMapClick = (coord: NormalizedCoord) => {
     if (clickMode === 'set_start') {
@@ -332,6 +794,80 @@ export default function App() {
     resetSimulation(true);
   };
 
+  const handleCollectSample = useCallback(
+    (target: ScienceTarget) => {
+      if (collectedSamples.some((s) => s.targetId === target.id)) return;
+      playRadarPing(soundEnabled);
+      const sample = buildCollectedSample(target, diurnalState.lmstFormatted);
+      setCollectedSamples((prev) => [...prev, sample]);
+      speakAresCallout(
+        `Core sample logged at ${target.name}. Biosignature scan complete. Suit payload increased by 2.5 kilograms.`,
+        voiceEnabled
+      );
+    },
+    [collectedSamples, soundEnabled, diurnalState.lmstFormatted, voiceEnabled]
+  );
+
+  const handleSelectSolHour = (nextHour: number) => {
+    playTelemetryChirp(soundEnabled);
+    setSolBaseHours(nextHour);
+    const nextState = computeDiurnalMarsState(nextHour, zone.ambientTempC + 63);
+    if (nextState.heaterActive) {
+      speakAresCallout(
+        `Thermal advisory: Surface temperature dropped to ${nextState.ambientTempC} degrees Celsius. Active xEMU suit heating engaged.`,
+        voiceEnabled
+      );
+    } else {
+      speakAresCallout(
+        `Martian solar clock updated to ${nextState.phaseLabel.toLowerCase()}, ${nextState.ambientTempC} degrees Celsius.`,
+        voiceEnabled
+      );
+    }
+  };
+
+  const handleCycleSolTime = () => {
+    const presets = [13.5, 16.5, 18.8, 21.0];
+    const currentIdx = presets.findIndex((h) => Math.abs(h - solBaseHours) < 0.6);
+    const nextHour = presets[(currentIdx + 1) % presets.length];
+    handleSelectSolHour(nextHour);
+  };
+
+  const handleToggleBuddyLag = () => {
+    playTelemetryChirp(soundEnabled);
+    const next = !eva2LagHold;
+    setEva2LagHold(next);
+    if (next) {
+      speakAresCallout(
+        'Caution: Buddy separation exceeds 100 meters. Hold position to regroup EVA-1 and EVA-2.',
+        voiceEnabled,
+        'urgent'
+      );
+    } else {
+      speakAresCallout('EVA-2 regrouped within nominal 100 meter tether range.', voiceEnabled);
+    }
+  };
+
+  const handleToggleUmbilical = () => {
+    if (eva2State.proximityWarning && !umbilicalShared) {
+      playKlaxonAlarm(soundEnabled);
+      speakAresCallout(
+        'Cannot connect umbilical: Crew separation exceeds 100 meters. Regroup crew first.',
+        voiceEnabled,
+        'urgent'
+      );
+      return;
+    }
+    playTelemetryChirp(soundEnabled);
+    const next = !umbilicalShared;
+    setUmbilicalShared(next);
+    if (next) {
+      speakAresCallout(
+        'Emergency buddy life-support umbilical engaged. Equalizing oxygen reserves between EVA-1 and EVA-2.',
+        voiceEnabled
+      );
+    }
+  };
+
   const handleStartOrToggleSimulation = () => {
     playTelemetryChirp(soundEnabled);
     if (!isSimulating) {
@@ -344,6 +880,10 @@ export default function App() {
       }
       setIsSimulating(true);
       setIsPaused(false);
+      speakAresCallout(
+        `Initiating ${activeRoute.label} EVA traverse in ${zone.name}. Scout rover deployed 200 meters ahead.`,
+        voiceEnabled
+      );
     } else {
       setIsPaused((p) => !p);
     }
@@ -380,10 +920,17 @@ export default function App() {
       stormRadius: 0.19,
       peakDoseMsVPerHr: 3.85,
       windSurgeMs: 14.5,
-      issuedAtSolTime: 'Sol 142 · 14:22 LMST',
+      issuedAtSolTime: diurnalState.lmstFormatted,
     });
+
+    speakAresCallout(
+      'Warning: X2.4 Solar Energetic Particle event detected. Diverting EVA-1 and EVA-2 to lava-tube shelter.',
+      voiceEnabled,
+      'urgent'
+    );
   }, [
     soundEnabled,
+    voiceEnabled,
     comparativeRoutes,
     selectedStrategy,
     progressRatio,
@@ -394,6 +941,7 @@ export default function App() {
     currentBatteryConsumedPct,
     currentElapsedMin,
     currentDistanceKm,
+    diurnalState.lmstFormatted,
   ]);
 
   const handleTriggerSolarStorm = () => {
@@ -478,6 +1026,7 @@ export default function App() {
     if (demoStep === 1 && demoElapsedMs >= 300 && triggeredDemoStepRef.current < 1) {
       triggeredDemoStepRef.current = 1;
       playTelemetryChirp(soundEnabled);
+      setActiveTab('tactical');
       setActiveLayers((prev) => ({
         ...prev,
         topography: true,
@@ -497,8 +1046,309 @@ export default function App() {
     }
   }, [demoActive, demoStep, demoElapsedMs, soundEnabled]);
 
-  const arrivedAtShelter = Boolean(hazardAlert?.active && progressRatio >= 0.999);
-  const arrivedAtDestination = Boolean(!hazardAlert?.active && progressRatio >= 0.999);
+  const stopPitchShowcase = useCallback((closeModal = true) => {
+    const session = pitchSessionRef.current;
+    pitchSessionRef.current = null;
+    if (session) {
+      session.stop();
+    }
+    setPitchActive(false);
+    setPitchRecording(false);
+    setPitchElapsedMs(0);
+    setIsManualMoving(false);
+    setDpadDir(null);
+    pitchStepRef.current = 0;
+    if (closeModal) {
+      setMissionBriefOpen(false);
+    }
+  }, []);
+
+  const launchPitchSequence = useCallback(
+    (recordingActive: boolean) => {
+      setDemoActive(false);
+      setDemoElapsedMs(0);
+      triggeredDemoStepRef.current = 0;
+
+      const jezero = LANDING_ZONES.jezero;
+      const startPt = { x: 0.67, y: 0.58 };
+      setZoneId('jezero');
+      setActiveTab('tactical');
+      setMissionBriefOpen(false);
+      setDataDrawerOpen(false);
+      setStartCoord(jezero.defaultStart);
+      setTargetCoord(jezero.defaultTarget);
+      setSelectedStrategy('safest');
+      setActiveLayers({
+        topography: true,
+        weather: false,
+        radiation: true,
+        science: true,
+      });
+      setIsSimulating(false);
+      setIsPaused(false);
+      setSimSpeedMultiplier(60);
+      setProgressRatio(0);
+      setHazardAlert(null);
+      setEmergencyOrigin(null);
+      setUsedO2BeforeDivert(0);
+      setUsedBatteryBeforeDivert(0);
+      setElapsedMinBeforeDivert(0);
+      setDistanceBeforeDivertKm(0);
+      setCollectedSamples([]);
+      setUmbilicalShared(false);
+      setEva2LagHold(false);
+      setVisorHudActive(false);
+      setSolBaseHours(13.5);
+      setDriveRoverActive(true);
+      setManualRoverPos(startPt);
+      setManualRoverHeadingRad(Math.atan2(-0.14, -0.19));
+      setManualRoverTrail([startPt]);
+      setDpadDir(null);
+      setIsManualMoving(true);
+
+      pitchStartTimeRef.current = Date.now();
+      pitchStepRef.current = 1;
+      setPitchElapsedMs(0);
+      setPitchRecording(recordingActive);
+      setPitchActive(true);
+      setPitchNotice(null);
+
+      playTelemetryChirp(soundEnabled);
+      speakAresCallout(
+        'AresNav pitch telemetry online. Scout Rover manual teleoperation engaged in Jezero Crater.',
+        voiceEnabled
+      );
+    },
+    [soundEnabled, voiceEnabled]
+  );
+
+  const handleStartPitchRecording = useCallback(async () => {
+    if (pitchActive) {
+      stopPitchShowcase(true);
+      return;
+    }
+
+    setPitchNotice(null);
+    const session = await startTabPitchCapture({
+      onSaved: (filename) => {
+        playTelemetryChirp(true);
+        setPitchNotice({
+          kind: 'saved',
+          text: `Saved ${filename}`,
+        });
+        window.setTimeout(() => {
+          setPitchNotice((prev) => (prev?.kind === 'saved' ? null : prev));
+        }, 5500);
+      },
+      onUserEndedShare: () => {
+        stopPitchShowcase(true);
+      },
+      onError: (message) => {
+        setPitchNotice({
+          kind: 'error',
+          text: message,
+          canFallbackPreview: true,
+        });
+      },
+    });
+
+    if (!session) return;
+    pitchSessionRef.current = session;
+    launchPitchSequence(true);
+  }, [pitchActive, stopPitchShowcase, launchPitchSequence]);
+
+  useEffect(() => {
+    return () => {
+      if (pitchSessionRef.current) {
+        pitchSessionRef.current.stop();
+        pitchSessionRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pitchActive) return;
+
+    const timerId = window.setInterval(() => {
+      const elapsed = Date.now() - pitchStartTimeRef.current;
+      if (elapsed >= PITCH_DURATION_MS) {
+        stopPitchShowcase(true);
+        return;
+      }
+      setPitchElapsedMs(elapsed);
+
+      const jezero = LANDING_ZONES.jezero;
+
+      // Phase 1 (0s-6s): Drive 6-wheel Scout Rover smoothly across Jezero Crater
+      if (elapsed < 6000) {
+        const rawT = Math.max(0, Math.min(1, (elapsed - 350) / 5100));
+        const s = rawT * rawT * (3 - 2 * rawT);
+        const startPt = { x: 0.67, y: 0.58 };
+        const endPt = { x: 0.48, y: 0.44 };
+        const arcLift = Math.sin(rawT * Math.PI) * 0.045;
+        const nx = startPt.x + (endPt.x - startPt.x) * s;
+        const ny = startPt.y + (endPt.y - startPt.y) * s - arcLift;
+
+        const dtEps = 0.02;
+        const arcNext = Math.sin(Math.min(1, rawT + dtEps) * Math.PI) * 0.045;
+        const dx = (endPt.x - startPt.x) * dtEps;
+        const dy = (endPt.y - startPt.y) * dtEps - (arcNext - arcLift);
+
+        setManualRoverPos({ x: nx, y: ny });
+        if (Math.hypot(dx, dy) > 0.0001) {
+          setManualRoverHeadingRad(Math.atan2(dy, dx));
+        }
+        setIsManualMoving(rawT > 0 && rawT < 0.99);
+        setManualRoverTrail((prev) => {
+          const last = prev[prev.length - 1];
+          if (!last || Math.hypot(nx - last.x, ny - last.y) >= 0.0085) {
+            const next = [...prev, { x: nx, y: ny }];
+            return next.length > 64 ? next.slice(next.length - 64) : next;
+          }
+          return prev;
+        });
+      }
+
+      // Phase 2 Start (6s): Waypoint across crater rim -> UHF SIGNAL SHADOW
+      if (elapsed >= 6000 && pitchStepRef.current < 2) {
+        pitchStepRef.current = 2;
+        playKlaxonAlarm(soundEnabled);
+        const rimTarget = { x: 0.1, y: 0.3 };
+        setTargetCoord(rimTarget);
+        setSelectedStrategy('fastest');
+        setDriveRoverActive(true);
+
+        const shadowRoutes = generateComparativeRoutes(
+          jezero,
+          jezero.defaultStart,
+          rimTarget,
+          null
+        );
+        const chosen = shadowRoutes.fastest;
+        const bestProg = findBestRoverRelayProgress(
+          jezero,
+          jezero.defaultStart,
+          chosen
+        );
+        if (bestProg !== null) {
+          const interpRelay = interpolateAlongRoute(chosen, bestProg);
+          pitchRelayCoordRef.current = { x: interpRelay.x, y: interpRelay.y };
+        } else {
+          pitchRelayCoordRef.current = { x: 0.46, y: 0.27 };
+        }
+
+        const valleyPt = { x: 0.69, y: 0.59 };
+        setManualRoverPos(valleyPt);
+        setManualRoverHeadingRad(
+          Math.atan2(
+            pitchRelayCoordRef.current.y - valleyPt.y,
+            pitchRelayCoordRef.current.x - valleyPt.x
+          )
+        );
+        setManualRoverTrail([valleyPt]);
+        setIsManualMoving(false);
+        speakAresCallout(
+          'Caution: UHF signal shadow behind crater rim. Deploying Scout Rover onto elevated ridge.',
+          voiceEnabled
+        );
+      }
+
+      // Phase 2 Climb (8.4s-11.8s): Move Scout Rover onto high ground -> STRONG relay
+      if (elapsed >= 8400 && elapsed < 13000) {
+        const rawT = Math.max(0, Math.min(1, (elapsed - 8400) / 3300));
+        const s = rawT * rawT * (3 - 2 * rawT);
+        const origin = { x: 0.69, y: 0.59 };
+        const goal = pitchRelayCoordRef.current;
+        const nx = origin.x + (goal.x - origin.x) * s;
+        const ny = origin.y + (goal.y - origin.y) * s;
+        setManualRoverPos({ x: nx, y: ny });
+        setManualRoverHeadingRad(Math.atan2(goal.y - origin.y, goal.x - origin.x));
+        setIsManualMoving(rawT < 0.99);
+        setManualRoverTrail((prev) => {
+          const last = prev[prev.length - 1];
+          if (!last || Math.hypot(nx - last.x, ny - last.y) >= 0.0085) {
+            const next = [...prev, { x: nx, y: ny }];
+            return next.length > 64 ? next.slice(next.length - 64) : next;
+          }
+          return prev;
+        });
+      }
+
+      // Phase 3 (13s-21s): Activate VISOR HUD + Sol -85°C Thermal + 60x Mission Simulation
+      if (elapsed >= 13000 && pitchStepRef.current < 3) {
+        pitchStepRef.current = 3;
+        playTelemetryChirp(soundEnabled);
+        setDriveRoverActive(false);
+        setManualRoverPos(null);
+        setManualRoverHeadingRad(null);
+        setManualRoverTrail([]);
+        setIsManualMoving(false);
+        setTargetCoord(jezero.defaultTarget);
+        setSelectedStrategy('science');
+        setVisorHudActive(true);
+        setSolBaseHours(21.0);
+        setSimSpeedMultiplier(60);
+        setProgressRatio(0.08);
+        setIsSimulating(true);
+        setIsPaused(false);
+        speakAresCallout(
+          'xEMU Visor HUD engaged at minus eighty five degrees Celsius. Sixty X crew traverse active.',
+          voiceEnabled
+        );
+      }
+
+      // Phase 3 Sample Collection (17.2s): Collect Wildcat Ridge Mudstone core sample
+      if (elapsed >= 17200 && pitchStepRef.current < 4) {
+        pitchStepRef.current = 4;
+        const targetSci = jezero.scienceTargets[0];
+        if (targetSci) {
+          playRadarPing(soundEnabled);
+          const thermal = computeDiurnalMarsState(21.0, jezero.ambientTempC + 63);
+          const sample = buildCollectedSample(targetSci, thermal.lmstFormatted);
+          setCollectedSamples((prev) =>
+            prev.some((item) => item.targetId === targetSci.id)
+              ? prev
+              : [...prev, sample]
+          );
+          speakAresCallout(
+            `PIXL core sample collected at ${targetSci.name}. Payload plus 2.5 kilograms.`,
+            voiceEnabled
+          );
+        }
+      }
+
+      // Phase 4 (21s-29s): Trigger X2.4 SOLAR STORM -> Autonomous Shelter Re-Route
+      if (elapsed >= 21000 && pitchStepRef.current < 5) {
+        pitchStepRef.current = 5;
+        latestStormTriggerRef.current();
+        setSimSpeedMultiplier(60);
+        setIsSimulating(true);
+        setIsPaused(false);
+      }
+
+      // Phase 5 (29s-35s): Switch to 02 // TELEMETRY & FLIGHT ANALYTICS
+      if (elapsed >= 29000 && pitchStepRef.current < 6) {
+        pitchStepRef.current = 6;
+        playTelemetryChirp(soundEnabled);
+        setVisorHudActive(false);
+        setIsPaused(true);
+        setActiveTab('analytics');
+        speakAresCallout(
+          'Displaying full elevation profile, crew buddy telemetry, and NASA flight plan.',
+          voiceEnabled
+        );
+      }
+
+      // Phase 5 Finale (32s-35s): Open Print NASA Flight Plan preview
+      if (elapsed >= 32000 && pitchStepRef.current < 7) {
+        pitchStepRef.current = 7;
+        playTelemetryChirp(soundEnabled);
+        setMissionBriefOpen(true);
+      }
+    }, 50);
+
+    return () => window.clearInterval(timerId);
+  }, [pitchActive, soundEnabled, voiceEnabled, stopPitchShowcase]);
 
   const handleExportEvaPlan = () => {
     const startLatLon = normToMarsLatLon(zone, startCoord);
@@ -613,9 +1463,9 @@ export default function App() {
   };
 
   return (
-    <div className="relative min-h-screen flex flex-col text-slate-100 overflow-x-hidden">
+    <div className="relative min-h-screen flex flex-col text-slate-100 overflow-x-hidden print:h-auto print:overflow-visible">
       {/* Full-Viewport Cosmic Mars & Earth Backdrop (Scaled to Fit Full Image) */}
-      <div className="fixed inset-0 z-0 pointer-events-none select-none bg-[#04060B]">
+      <div className="no-print fixed inset-0 z-0 pointer-events-none select-none bg-[#04060B]">
         {!bgFailed ? (
           <img
             src="/assets/aistudio/Untitled_Design__5__e74bfd91.png"
@@ -630,61 +1480,194 @@ export default function App() {
         <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-[#04060B]/22 to-[#04060B]/50" />
       </div>
 
-      {/* Top Navigation Bar: Mobile (<768px 2-Row), Tablet (768-1023px Full Single Row), Desktop (1024px+) */}
-      <header className="relative z-20 min-h-[68px] lg:min-h-[82px] px-3 sm:px-4 py-2 bg-transparent flex flex-wrap md:flex-nowrap items-center justify-between lg:justify-start gap-2.5 md:gap-2 lg:gap-4 xl:gap-7 shrink-0">
-        {/* Left Zone: Landing Zone Navigation Links */}
-        <nav
-          aria-label="Mars landing zones"
-          className="order-2 md:order-1 w-full md:w-auto flex items-center justify-between md:justify-start gap-2 md:gap-2 lg:gap-3.5 xl:gap-4 px-2.5 md:px-2.5 lg:px-3.5 py-1 lg:py-1.5 rounded-lg bg-[#050811]/78 backdrop-blur-md border border-sky-400/25 overflow-x-auto shrink-0"
+      {/* Mobile Viewport Friendly NASA Mission Control Notice (< 768px) */}
+      {!mobileNoticeDismissed && (
+        <div
+          role="status"
+          className="no-print md:hidden relative z-30 flex items-center justify-between gap-2.5 px-3 py-2 bg-gradient-to-r from-[#071021]/96 via-[#0D1A33]/96 to-[#071021]/96 border-b border-sky-400/35 text-[11px] font-mono text-sky-100 shadow-[0_4px_14px_rgba(0,0,0,0.6)]"
         >
-          {LANDING_ZONE_LIST.map((z) => {
-            const active = z.id === zoneId;
-            return (
-              <button
-                key={z.id}
-                type="button"
-                onClick={() => handleSelectZone(z.id)}
-                className={`py-0.5 lg:py-1 text-[11px] md:text-[11px] lg:text-[13px] xl:text-sm font-display font-semibold tracking-wide border-b-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'border-orange-400 ares-text-solar'
-                    : 'border-transparent text-slate-200 hover:text-sky-300'
-                }`}
-              >
-                {z.name}
-              </button>
-            );
-          })}
-        </nav>
+          <div className="flex items-center gap-2 min-w-0">
+            <Monitor className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+            <span className="leading-snug">
+              For full Tactical Map &amp; Rover Teleop experience, open on Desktop/Laptop or rotate to Landscape mode.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileNoticeDismissed(true)}
+            aria-label="Dismiss mobile viewport notice"
+            className="p-1 rounded border border-sky-400/30 bg-slate-900/80 hover:bg-slate-800 text-sky-200 hover:text-white shrink-0 cursor-pointer transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
-        {/* Left-Center Zone: Glossy Black Glass Glow NASA Data Sources Button */}
-        <div className="order-1 md:order-2 flex items-center justify-center shrink-0">
+      {/* Clean Straight Top Bar: Left Buttons | Highlighted ARESNav Logo on Blue Earth | Far-Right Record & Demo */}
+      <header className="no-print relative z-20 overflow-visible w-full px-2.5 sm:px-3.5 pt-1 pb-0.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 shrink-0">
+        {/* Left Straight Button Line: Zones + View Tabs + NASA Data + Compact Live Mars Intel */}
+        <div className="order-2 lg:order-1 w-full lg:w-auto flex flex-wrap lg:flex-nowrap items-center justify-start gap-1.5 xl:gap-2 shrink-0">
+          <nav
+            aria-label="Mars landing zones"
+            className="h-8 flex items-center gap-2 xl:gap-2.5 px-2.5 rounded-md bg-[#050811]/80 border border-sky-400/25 shrink-0"
+          >
+            {LANDING_ZONE_LIST.map((z) => {
+              const active = z.id === zoneId;
+              const shortName = z.name.split(' ')[0];
+              return (
+                <button
+                  key={z.id}
+                  type="button"
+                  title={z.name}
+                  aria-label={z.name}
+                  onClick={() => handleSelectZone(z.id)}
+                  className={`py-0.5 text-[11px] xl:text-[12px] font-display font-semibold tracking-wide border-b-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'border-orange-400 ares-text-solar'
+                      : 'border-transparent text-slate-200 hover:text-sky-300'
+                  }`}
+                >
+                  {shortName}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div
+            role="tablist"
+            aria-label="Mission Control Console Views"
+            className="h-8 flex items-center gap-1 p-0.5 rounded-md bg-[#050914]/85 border border-sky-400/30 overflow-x-auto shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'tactical'}
+              onClick={() => {
+                playTelemetryChirp(soundEnabled);
+                setActiveTab('tactical');
+              }}
+              className={`h-full px-2 xl:px-2.5 rounded text-[10px] xl:text-[11px] font-mono font-bold tracking-wider transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'tactical'
+                  ? 'bg-gradient-to-r from-sky-500/30 to-teal-500/20 border border-sky-400/75 text-white shadow-[0_0_12px_rgba(56,189,248,0.28)]'
+                  : 'border border-transparent text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              01 // MAP &amp; ROVER
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'analytics'}
+              onClick={() => {
+                playTelemetryChirp(soundEnabled);
+                setActiveTab('analytics');
+              }}
+              className={`h-full px-2 xl:px-2.5 rounded text-[10px] xl:text-[11px] font-mono font-bold tracking-wider transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'analytics'
+                  ? 'bg-gradient-to-r from-orange-500/30 to-amber-500/20 border border-orange-400/75 text-white shadow-[0_0_12px_rgba(249,115,22,0.28)]'
+                  : 'border border-transparent text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              02 // ANALYTICS &amp; CREW
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setDataDrawerOpen(true)}
-            className="flex items-center gap-1.5 lg:gap-2 px-2.5 md:px-2.5 lg:px-4 py-1 lg:py-1.5 rounded-lg backdrop-blur-md bg-gradient-to-b from-white/15 via-black/80 to-black/95 hover:from-white/25 hover:via-neutral-900/85 hover:to-black border border-white/25 border-t-white/60 border-b-black shadow-[inset_0_1px_1px_rgba(255,255,255,0.4),inset_0_-2px_6px_rgba(255,255,255,0.08),0_3px_0_#000000,0_0_18px_rgba(148,163,184,0.35),0_8px_20px_rgba(0,0,0,0.9)] hover:shadow-[inset_0_1px_1px_rgba(255,255,255,0.55),inset_0_-2px_8px_rgba(255,255,255,0.14),0_3px_0_#000000,0_0_24px_rgba(226,232,240,0.48),0_10px_24px_rgba(0,0,0,0.95)] active:translate-y-[2px] active:shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),0_1px_0_#000000,0_0_14px_rgba(148,163,184,0.3)] text-[12px] md:text-[11.5px] lg:text-[14px] xl:text-[15px] font-display font-bold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            title="Open NASA Data Sources & DONKI Space Weather Feed"
+            className="h-8 flex items-center gap-1.5 px-2 xl:px-2.5 rounded-md backdrop-blur-md bg-gradient-to-b from-white/12 via-black/75 to-black/90 hover:from-white/20 hover:to-black border border-white/20 border-t-white/45 text-[11px] font-display font-bold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Database className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-orange-400 [filter:drop-shadow(0_1px_1.5px_rgba(0,0,0,0.95))]" />
-            <span className="ares-text-solar [filter:drop-shadow(0_1px_1.5px_rgba(0,0,0,0.98))_drop-shadow(0_0_1px_rgba(0,0,0,1))]">
-              NASA Data Sources
-            </span>
+            <Database className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+            <span className="ares-text-solar">NASA Data</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playTelemetryChirp(soundEnabled);
+              setMarsIntelDrawerOpen(true);
+            }}
+            title="Open Live Mars Planetary Intel, Perseverance Photos & USGS Landmarks"
+            className="h-7 flex items-center gap-1 px-2 rounded-md backdrop-blur-md bg-gradient-to-b from-sky-500/20 via-[#071324]/90 to-[#040914]/95 hover:from-sky-500/30 hover:border-cyan-300/75 border border-cyan-400/45 text-[10px] font-display font-bold tracking-normal text-cyan-100 hover:text-white transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-[0_0_10px_rgba(34,211,238,0.18)]"
+          >
+            <span>📡 LIVE INTEL</span>
           </button>
         </div>
 
-        {/* Desktop-Only Header Demo Trigger (Mobile/Tablet Demo sits cleanly above SFX) */}
-        <div className="hidden lg:flex lg:order-4 lg:ml-auto items-center shrink-0">
+        {/* Right Group: Highlighted ARESNav Logo on Blue Earth + Compact Record Video & Demo Buttons */}
+        <div className="order-1 lg:order-2 ml-auto lg:ml-0 lg:flex-1 flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 overflow-visible">
+          <a
+            href="#top"
+            onClick={(e) => e.preventDefault()}
+            className="relative inline-flex flex-col items-stretch w-max lg:mr-[4%] xl:mr-[12%] 2xl:mr-[17%] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-md"
+          >
+            {/* Subtle Light-Black Feathered Backdrop + Soft Cyan/Solar Rim Highlight */}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-x-5 -inset-y-1.5 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(2,6,16,0.42)_15%,rgba(2,6,16,0.18)_52%,transparent_84%)] blur-lg"
+            />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-x-4 -inset-y-1 rounded-full bg-[radial-gradient(ellipse_at_26%_48%,rgba(56,189,248,0.24),transparent_58%),radial-gradient(ellipse_at_76%_48%,rgba(249,115,22,0.24),transparent_58%)] blur-lg"
+            />
+            <TransparentLogo
+              src="/assets/aistudio/AresNav_Marswalk_Mission_Planner_Logo_d7ab8fda.png"
+              alt="AresNav Marswalk Mission Planner"
+              hideBuiltInTagline
+              className="relative z-10 h-11 sm:h-12 lg:h-[50px] w-auto object-contain select-none shrink-0 brightness-[1.2] contrast-[1.24] saturate-[1.2] drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] drop-shadow-[0_0_10px_rgba(56,189,248,0.45)] drop-shadow-[0_0_16px_rgba(249,115,22,0.32)]"
+            />
+            <div className="-mt-1.5 pl-[18%] pr-0.5 flex items-center gap-1 w-full relative z-20">
+              <span className="h-[1.5px] flex-1 bg-gradient-to-r from-cyan-400/90 to-[#8CFF3B] rounded-full shadow-[0_1px_3px_rgba(0,0,0,0.9)]" />
+              <span className="font-display font-bold italic text-[9px] sm:text-[9.6px] tracking-[0.025em] text-[#8CFF3B] drop-shadow-[0_1px_4px_rgba(0,0,0,1)] whitespace-nowrap leading-none">
+                Marswalk Mission Planner
+              </span>
+              <span className="h-[1.5px] w-2.5 bg-[#8CFF3B] rounded-full shadow-[0_1px_3px_rgba(0,0,0,0.9)]" />
+            </div>
+          </a>
+
+          {pitchActive ? (
+            <div className="hidden lg:flex items-center gap-1.5 shrink-0">
+              <span className="h-8 flex items-center gap-1.5 px-2 rounded-md bg-rose-950/90 border border-rose-500/75 font-mono tabular-nums text-[10.5px] font-bold text-rose-100 shadow-[0_0_14px_rgba(244,63,94,0.4)] whitespace-nowrap">
+                <span className="inline-block w-2 h-2 rounded-full bg-rose-500 shadow-[0_0_8px_#f43f5e]" />
+                <span>
+                  {pitchRecording ? 'REC' : 'PITCH'} {formatMmSs(pitchElapsedMs)} / 00:35
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => stopPitchShowcase(true)}
+                className="h-8 flex items-center gap-1 px-2 rounded-md bg-rose-600 hover:bg-rose-500 border border-rose-300/60 text-white font-display text-[11px] font-bold tracking-wide transition-all whitespace-nowrap cursor-pointer shadow-[0_0_12px_rgba(244,63,94,0.35)]"
+              >
+                <Square className="w-2.5 h-2.5 fill-current shrink-0" />
+                <span>{pitchRecording ? 'Stop & Save' : 'Stop'}</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleStartPitchRecording}
+              title="Capture browser tab & record 35-second automated NASA pitch video"
+              className="hidden lg:flex h-8 items-center gap-1 px-2 rounded-md border border-orange-400/55 bg-gradient-to-b from-[#1A0D10]/90 to-[#0B0608]/95 hover:from-orange-950/85 hover:to-rose-950/90 hover:border-orange-300/85 text-amber-200 hover:text-white font-display text-[11px] font-bold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-[0_0_12px_rgba(249,115,22,0.22)]"
+            >
+              <span>🎬 Record Video</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={startJudgeDemo}
             aria-pressed={demoActive}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg border font-display text-sm font-bold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`hidden lg:flex h-8 items-center gap-1.5 px-2.5 rounded-md border font-display text-[11.5px] font-bold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer ${
               demoActive
-                ? 'bg-rose-950/85 hover:bg-rose-900/90 border-rose-400/75 text-rose-200 shadow-[0_0_16px_rgba(244,63,94,0.35)]'
-                : 'bg-[#071021]/85 hover:bg-sky-950/80 border-sky-400/50 hover:border-sky-300/85 text-sky-200 hover:text-white shadow-[0_0_16px_rgba(56,189,248,0.28)]'
+                ? 'bg-rose-950/85 hover:bg-rose-900/90 border-rose-400/75 text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.3)]'
+                : 'bg-[#071021]/85 hover:bg-sky-950/80 border-sky-400/45 hover:border-sky-300/80 text-sky-200 hover:text-white'
             }`}
           >
             {demoActive ? (
               <>
-                <Square className="w-3 h-3 fill-current text-rose-300 shrink-0" />
+                <Square className="w-2.5 h-2.5 fill-current text-rose-300 shrink-0" />
                 <span>Stop Demo</span>
               </>
             ) : (
@@ -692,49 +1675,51 @@ export default function App() {
             )}
           </button>
         </div>
-
-        {/* Right Zone: Logo Seated Inside Earth with Clean Dark Contrast Backdrop */}
-        <div className="order-1 md:order-3 lg:absolute lg:left-[75%] lg:-translate-x-1/2 lg:top-1.5 flex items-center justify-center ml-auto md:ml-0 lg:ml-auto shrink-0">
-          <a
-            href="#top"
-            onClick={(e) => e.preventDefault()}
-            className="relative flex items-center shrink-0 px-1.5 lg:px-3 py-0 bg-transparent border-0 shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded"
-            aria-label="AresNav: Marswalk Mission Planner"
-          >
-            {/* Feathered dark contrast halo so logo reads clearly over Earth */}
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute -inset-x-3 lg:-inset-x-4 -inset-y-1.5 lg:-inset-y-2 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.82)_0%,rgba(0,0,0,0.48)_52%,transparent_78%)]"
-            />
-            <TransparentLogo
-              src="/assets/aistudio/AresNav_Marswalk_Mission_Planner_Logo_d7ab8fda.png"
-              alt="AresNav Marswalk Mission Planner"
-              className="relative z-10 h-[38px] md:h-[36px] lg:h-[52px] xl:h-[56px] w-auto object-contain select-none brightness-110 contrast-115 [filter:drop-shadow(0_1px_2px_rgba(0,0,0,1))_drop-shadow(0_0_6px_rgba(0,0,0,0.95))]"
-            />
-          </a>
-        </div>
       </header>
 
-      {/* Main Asymmetric Mission Control Workspace */}
-      <main className="relative z-10 flex-1 flex flex-col lg:flex-row gap-2.5 md:gap-4 px-2.5 md:px-4 pb-3 md:pb-4 pt-0.5 md:pt-1 max-w-[1740px] w-full mx-auto min-h-0">
-        {/* Left Control & Planning Sidebar (Compact on Mobile, Standard 330px on Desktop) */}
-        <aside className="w-full lg:w-[330px] shrink-0 flex flex-col gap-2 md:gap-3">
-          {/* Row 1: Earth Delay Pill + Mobile/Tablet Demo Button directly above SFX */}
-          <div className="grid grid-cols-[1fr_auto] lg:grid-cols-1 gap-1.5 md:gap-2 items-center">
-            <div className="flex items-center justify-center gap-1.5 md:gap-2 px-2 sm:px-2.5 md:px-3 py-1 md:py-1.5 rounded-full ares-panel border border-sky-400/35 font-mono tabular-nums text-[9.5px] sm:text-[10px] md:text-[11px] font-semibold tracking-tight whitespace-nowrap">
-              <SatelliteDish className="w-3 h-3 md:w-3.5 md:h-3.5 text-sky-400 shrink-0" />
+      {/* Main 2-Tab Mission Control Workspace (One Unified Page Scroll + Balanced Left/Right Height) */}
+      <main className="no-print relative z-10 flex-1 flex flex-col lg:flex-row lg:items-start gap-2.5 px-2.5 sm:px-3 pb-6 pt-1 max-w-[1840px] w-full mx-auto">
+        {/* Left Control & Planning Sidebar (Slightly Roomier + Fills Left Column Cleanly) */}
+        <aside className="w-full lg:w-[286px] xl:w-[298px] shrink-0 flex flex-col gap-2">
+          {/* Row 1: Earth Delay Pill + Mobile/Tablet Record & Demo Buttons directly above SFX */}
+          <div className="grid grid-cols-[1fr_auto_auto] lg:grid-cols-1 gap-1.5 md:gap-2 items-center">
+            <div className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-full ares-panel border border-sky-400/35 font-mono tabular-nums text-[9.5px] sm:text-[10px] font-semibold tracking-tight whitespace-nowrap">
+              <SatelliteDish className="w-3 h-3 text-sky-400 shrink-0" />
               <span className="text-slate-200">
                 EARTH DELAY: <span className="text-orange-300">14m 18s</span>
-                <span className="text-slate-500 mx-1 sm:mx-1.5" aria-hidden="true">•</span>
+                <span className="text-slate-500 mx-1" aria-hidden="true">•</span>
                 <span className="text-emerald-300">AUTONOMOUS AI</span>
               </span>
             </div>
 
             <button
               type="button"
+              onClick={
+                pitchActive
+                  ? () => stopPitchShowcase(true)
+                  : handleStartPitchRecording
+              }
+              className={`lg:hidden flex items-center justify-center gap-1 px-2.5 py-1 md:py-1.5 rounded-md border font-display text-[11px] md:text-xs font-bold tracking-wide transition-all whitespace-nowrap cursor-pointer ${
+                pitchActive
+                  ? 'bg-rose-600 border-rose-300 text-white shadow-[0_0_14px_rgba(244,63,94,0.45)]'
+                  : 'bg-[#1A0D10]/90 border-orange-400/55 text-amber-200 hover:text-white'
+              }`}
+            >
+              {pitchActive ? (
+                <>
+                  <Square className="w-2.5 h-2.5 fill-current shrink-0" />
+                  <span>{pitchRecording ? 'Stop & Save' : 'Stop'}</span>
+                </>
+              ) : (
+                <span>🎬 Record</span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={startJudgeDemo}
               aria-pressed={demoActive}
-              className={`lg:hidden flex items-center justify-center gap-1 min-w-[80px] px-2.5 py-1 md:py-1.5 rounded-md border font-display text-[11px] md:text-xs font-bold tracking-wide transition-all whitespace-nowrap cursor-pointer ${
+              className={`lg:hidden flex items-center justify-center gap-1 min-w-[74px] px-2.5 py-1 md:py-1.5 rounded-md border font-display text-[11px] md:text-xs font-bold tracking-wide transition-all whitespace-nowrap cursor-pointer ${
                 demoActive
                   ? 'bg-rose-950/85 hover:bg-rose-900/90 border-rose-400/75 text-rose-200 shadow-[0_0_14px_rgba(244,63,94,0.35)]'
                   : 'bg-[#071021]/85 hover:bg-sky-950/80 border-sky-400/50 hover:border-sky-300/85 text-sky-200 hover:text-white shadow-[0_0_14px_rgba(56,189,248,0.24)]'
@@ -751,8 +1736,8 @@ export default function App() {
             </button>
           </div>
 
-          {/* Row 2: Visor HUD & Mission Control Audio Toggles */}
-          <div className="grid grid-cols-[1fr_auto] gap-1.5 md:gap-2">
+          {/* Row 2: Visor HUD, SFX & ARES-AI Voice Toggles */}
+          <div className="grid grid-cols-[1fr_auto_auto] gap-1.5 md:gap-2">
             <button
               type="button"
               onClick={() => {
@@ -760,7 +1745,7 @@ export default function App() {
                 setVisorHudActive((v) => !v);
               }}
               aria-pressed={visorHudActive}
-              className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border font-display text-[11px] md:text-xs font-bold tracking-wider transition-all whitespace-nowrap cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border font-display text-[11px] md:text-xs font-bold tracking-wider transition-all whitespace-nowrap cursor-pointer ${
                 visorHudActive
                   ? 'bg-gradient-to-r from-sky-500/30 to-cyan-500/20 border-sky-400/70 text-sky-200 shadow-[0_0_16px_rgba(56,189,248,0.28)]'
                   : 'ares-panel border-slate-700/80 text-slate-300 hover:text-white hover:border-sky-400/50'
@@ -787,7 +1772,7 @@ export default function App() {
               aria-pressed={soundEnabled}
               aria-label={soundEnabled ? 'Mute Mission Control Sound Effects' : 'Enable Mission Control Sound Effects'}
               title={soundEnabled ? 'Mission Control Audio: ON' : 'Mission Control Audio: MUTED'}
-              className={`flex items-center justify-center gap-1.5 min-w-[80px] lg:min-w-0 px-3 py-1.5 rounded-md border font-mono text-[10.5px] md:text-[11px] font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              className={`flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md border font-mono text-[10.5px] md:text-[11px] font-semibold transition-all whitespace-nowrap cursor-pointer ${
                 soundEnabled
                   ? 'ares-panel border-emerald-400/45 text-emerald-300 hover:border-emerald-400/80'
                   : 'ares-panel border-slate-700/80 text-slate-400 hover:text-slate-200'
@@ -800,66 +1785,119 @@ export default function App() {
               )}
               <span>{soundEnabled ? 'SFX' : 'MUTE'}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const next = !voiceEnabled;
+                setVoiceEnabled(next);
+                playTelemetryChirp(soundEnabled);
+                if (next) {
+                  speakAresCallout('ARES AI voice telemetry online.', true);
+                } else {
+                  cancelAresSpeech();
+                }
+              }}
+              aria-pressed={voiceEnabled}
+              aria-label={voiceEnabled ? 'Disable ARES-AI Voice Callouts' : 'Enable ARES-AI Voice Callouts'}
+              title="ARES-AI Voice Telemetry (Web Speech API)"
+              className={`flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md border font-mono text-[10.5px] md:text-[11px] font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                voiceEnabled
+                  ? 'ares-panel border-sky-400/50 text-sky-300 hover:border-sky-300'
+                  : 'ares-panel border-slate-700/80 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {voiceEnabled ? (
+                <Mic className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              ) : (
+                <MicOff className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              )}
+              <span>AI</span>
+            </button>
           </div>
 
-          {/* Landing Sector Telemetry & Click-Mode Control */}
-          <section className="p-2.5 md:p-4 rounded-lg ares-panel space-y-2 md:space-y-3">
+          {/* Landing Sector Telemetry, Diurnal Sol Clock & Click-Mode Control */}
+          <section className="p-2 rounded-lg ares-panel space-y-1">
             <div className="flex items-baseline justify-between gap-2">
-              <h1 className="font-display text-sm md:text-base font-bold tracking-wide">
+              <h1 className="font-display text-xs font-bold tracking-wide">
                 <span className="ares-text-metallic">SECTOR </span>
                 <span className="ares-text-solar">BASELINE</span>
               </h1>
-              <span className="font-mono tabular-nums text-[10px] md:text-[11px] font-semibold text-emerald-400">
+              <span className="font-mono tabular-nums text-[10px] font-semibold text-emerald-400">
                 g = {MARS_GRAVITY_MS2.toFixed(2)} m/s²
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 pt-1.5 md:pt-2 text-[11px] md:text-xs font-mono tabular-nums border-t border-slate-700/60">
+            <div className="grid grid-cols-3 gap-1.5 pt-1 text-[10.5px] font-mono tabular-nums border-t border-slate-700/60">
               <div>
-                <div className="text-[10px] md:text-[11px] font-sans text-slate-400">Datum Elev</div>
-                <div className="text-sky-300 font-semibold mt-0.5">
-                  {zone.datumElevationM} m
+                <div className="text-[9px] font-sans text-slate-400">Datum Elev</div>
+                <div className="text-sky-300 font-semibold">{zone.datumElevationM} m</div>
+              </div>
+              <div>
+                <div className="text-[9px] font-sans text-slate-400">Surface Temp</div>
+                <div
+                  className={`font-semibold ${
+                    diurnalState.heaterActive ? 'text-cyan-300' : 'text-orange-300'
+                  }`}
+                >
+                  {diurnalState.ambientTempC} °C
                 </div>
               </div>
               <div>
-                <div className="text-[10px] md:text-[11px] font-sans text-slate-400">Surface Temp</div>
-                <div className="text-orange-300 font-semibold mt-0.5">
-                  {zone.ambientTempC} °C
-                </div>
-              </div>
-              <div>
-                <div className="text-[10px] md:text-[11px] font-sans text-slate-400">Pressure</div>
-                <div className="text-emerald-300 font-semibold mt-0.5">
-                  {zone.pressurePa} Pa
-                </div>
+                <div className="text-[9px] font-sans text-slate-400">Pressure</div>
+                <div className="text-emerald-300 font-semibold">{zone.pressurePa} Pa</div>
               </div>
             </div>
 
+            {/* Martian Diurnal Sol Clock & Suit Thermal Heating Status */}
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-700/60 font-mono tabular-nums text-[9.5px]">
+              <button
+                type="button"
+                onClick={handleCycleSolTime}
+                title="Cycle Martian Solar Time (Midday -20°C to Dusk -85°C)"
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#050811]/90 border border-slate-700/80 hover:border-sky-400/60 text-sky-200 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Sun className="w-3 h-3 text-amber-400 shrink-0" />
+                <span>{diurnalState.lmstFormatted}</span>
+              </button>
+              <span
+                className={`flex items-center gap-1 whitespace-nowrap ${
+                  diurnalState.heaterActive ? 'text-amber-300 font-semibold' : 'text-slate-400'
+                }`}
+              >
+                {diurnalState.heaterActive ? (
+                  <>
+                    <Flame className="w-3 h-3 text-orange-400 shrink-0" />
+                    <span>Heater +{diurnalState.heaterWatts}W</span>
+                  </>
+                ) : (
+                  <span>{diurnalState.phaseLabel} · Nominal</span>
+                )}
+              </span>
+            </div>
+
             {/* Map Placement Mode Segmented Control */}
-            <div className="pt-0.5 md:pt-1">
-              <div className="text-[10px] md:text-[11px] text-slate-300 font-medium mb-1 md:mb-1.5">
-                Map Click Assignment
-              </div>
-              <div className="grid grid-cols-3 gap-1 md:gap-1.5 p-0.5 md:p-1 rounded-md bg-[#04060B]/85 border border-slate-700/70">
+            <div className="pt-0.5">
+              <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[#04060B]/85 border border-slate-700/70">
                 {(
                   [
                     {
                       id: 'set_start',
                       label: 'Start Base',
                       activeClass:
-                        'bg-gradient-to-b from-sky-500/30 to-sky-600/20 text-sky-200 border border-sky-400/60 shadow-[0_0_12px_rgba(56,189,248,0.22)]',
+                        'bg-gradient-to-b from-sky-500/30 to-sky-600/20 text-sky-200 border border-sky-400/60 shadow-[0_0_10px_rgba(56,189,248,0.2)]',
                     },
                     {
                       id: 'set_target',
                       label: 'Waypoint',
                       activeClass:
-                        'bg-gradient-to-b from-orange-500/30 to-orange-600/20 text-orange-200 border border-orange-400/60 shadow-[0_0_12px_rgba(249,115,22,0.22)]',
+                        'bg-gradient-to-b from-orange-500/30 to-orange-600/20 text-orange-200 border border-orange-400/60 shadow-[0_0_10px_rgba(249,115,22,0.2)]',
                     },
                     {
                       id: 'inspect',
                       label: 'Inspect',
                       activeClass:
-                        'bg-gradient-to-b from-emerald-500/25 to-emerald-600/15 text-emerald-200 border border-emerald-400/55 shadow-[0_0_12px_rgba(34,197,94,0.2)]',
+                        'bg-gradient-to-b from-emerald-500/25 to-emerald-600/15 text-emerald-200 border border-emerald-400/55 shadow-[0_0_10px_rgba(34,197,94,0.18)]',
                     },
                   ] as const
                 ).map((mode) => (
@@ -867,7 +1905,7 @@ export default function App() {
                     key={mode.id}
                     type="button"
                     onClick={() => setClickMode(mode.id)}
-                    className={`py-1 md:py-1.5 px-1.5 md:px-2 rounded text-[11px] md:text-xs font-display font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                    className={`py-0.5 px-1.5 rounded text-[10.5px] font-display font-semibold transition-all whitespace-nowrap cursor-pointer ${
                       clickMode === mode.id
                         ? mode.activeClass
                         : 'text-slate-400 hover:text-slate-100 border border-transparent'
@@ -880,30 +1918,30 @@ export default function App() {
             </div>
           </section>
 
-          {/* 4 Toggleable NASA Multi-Mission Data Layers */}
+          {/* 4 Toggleable NASA Multi-Mission Data Layers (Compact 2x2 Matrix) */}
           <section
-            className={`p-2.5 md:p-4 rounded-lg ares-panel space-y-1.5 md:space-y-2.5 transition-all ${
+            className={`p-2 rounded-lg ares-panel space-y-1 transition-all ${
               demoStep === 1
                 ? 'ring-2 ring-sky-400/80 shadow-[0_0_24px_rgba(56,189,248,0.3)]'
                 : ''
             }`}
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-xs md:text-sm font-bold tracking-wide">
+              <h2 className="font-display text-xs font-bold tracking-wide">
                 <span className="ares-text-metallic">NASA MISSION </span>
                 <span className="ares-text-solar">LAYERS</span>
               </h2>
-              <span className="font-mono tabular-nums text-[10px] md:text-[11px] font-semibold text-emerald-400">
+              <span className="font-mono tabular-nums text-[10px] font-semibold text-emerald-400">
                 {Object.values(activeLayers).filter(Boolean).length}/4 active
               </span>
             </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-1 gap-1.5 md:gap-0 md:space-y-1.5">
+            <div className="grid grid-cols-2 gap-1">
               {(
                 [
                   {
                     id: 'topography',
-                    title: 'Topography & Slope',
+                    title: 'Topography',
                     source: 'MRO HiRISE · >25° hazard mask',
                     icon: Mountain,
                     iconColor: 'text-rose-400',
@@ -921,7 +1959,7 @@ export default function App() {
                   },
                   {
                     id: 'radiation',
-                    title: 'Radiation & Solar',
+                    title: 'Radiation',
                     source: 'DONKI / RAD · Dose & shelters',
                     icon: Radiation,
                     iconColor: 'text-emerald-400',
@@ -930,7 +1968,7 @@ export default function App() {
                   },
                   {
                     id: 'science',
-                    title: 'Science & Ice Targets',
+                    title: 'Science & Ice',
                     source: 'Perseverance · Core & H₂O sites',
                     icon: FlaskConical,
                     iconColor: 'text-sky-400',
@@ -945,37 +1983,33 @@ export default function App() {
                   <button
                     key={layer.id}
                     type="button"
+                    title={layer.source}
                     onClick={() => toggleLayer(layer.id)}
                     aria-pressed={enabled}
-                    className={`w-full flex items-center justify-between gap-2 md:gap-3 px-2 py-1.5 md:px-3 md:py-2 rounded-md border text-left transition-all cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-1 px-1.5 py-1 rounded-md border text-left transition-all cursor-pointer ${
                       enabled
                         ? `${layer.activeBorder} text-white`
                         : 'bg-[#05080F]/70 border-slate-800/80 text-slate-400 hover:border-slate-700 hover:text-slate-200'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 md:gap-2.5 min-w-0">
+                    <div className="flex items-center gap-1 min-w-0">
                       <Icon
-                        className={`w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 ${
+                        className={`w-3 h-3 shrink-0 ${
                           enabled ? layer.iconColor : 'text-slate-500'
                         }`}
                       />
-                      <div className="min-w-0">
-                        <div className="text-[11px] md:text-xs font-semibold truncate">{layer.title}</div>
-                        <div className="hidden md:block text-[11px] text-slate-400 truncate">
-                          {layer.source}
-                        </div>
-                      </div>
+                      <span className="text-[9.5px] font-semibold truncate">{layer.title}</span>
                     </div>
 
                     <span
                       aria-hidden="true"
-                      className={`relative inline-flex h-3.5 w-6 md:h-4 md:w-7 shrink-0 items-center rounded-full transition-colors ${
+                      className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
                         enabled ? layer.switchTrack : 'bg-slate-700'
                       }`}
                     >
                       <span
-                        className={`inline-block h-2.5 w-2.5 md:h-3 md:w-3 rounded-full bg-white shadow transition-transform ${
-                          enabled ? 'translate-x-3 md:translate-x-3.5' : 'translate-x-0.5'
+                        className={`inline-block h-2.5 w-2.5 rounded-full bg-white shadow transition-transform ${
+                          enabled ? 'translate-x-3' : 'translate-x-0.5'
                         }`}
                       />
                     </span>
@@ -985,22 +2019,22 @@ export default function App() {
             </div>
           </section>
 
-          {/* Comparative Route Planner & Life-Support Calculator */}
-          <section className="p-2.5 md:p-4 rounded-lg ares-panel space-y-1.5 md:space-y-2.5">
+          {/* Comparative Route Planner (All 3 Route Cards 100% Visible) */}
+          <section className="p-2 rounded-lg ares-panel space-y-1">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 md:gap-2">
-                <Route className="w-3.5 h-3.5 md:w-4 md:h-4 text-sky-400" />
-                <h2 className="font-display text-xs md:text-sm font-bold tracking-wide">
+              <div className="flex items-center gap-1.5">
+                <Route className="w-3.5 h-3.5 text-sky-400" />
+                <h2 className="font-display text-xs font-bold tracking-wide">
                   <span className="ares-text-metallic">ROUTE </span>
                   <span className="ares-text-solar">PLANNER</span>
                 </h2>
               </div>
-              <span className="font-mono text-[10px] md:text-[11px] text-emerald-400 font-semibold">
+              <span className="font-mono text-[9.5px] text-emerald-400 font-semibold">
                 xEMU PLSS
               </span>
             </div>
 
-            <div className="space-y-1.5 md:space-y-2">
+            <div className="space-y-1.5">
               {(['safest', 'fastest', 'science'] as const).map((key) => {
                 const route = comparativeRoutes[key];
                 const isSelected = selectedStrategy === key && !hazardAlert?.active;
@@ -1010,20 +2044,20 @@ export default function App() {
                         titleColor: 'text-emerald-300',
                         lineBg: 'bg-gradient-to-r from-emerald-400 to-green-500',
                         selectedClass:
-                          'bg-[#0B1C1E]/90 border-emerald-400/75 shadow-[0_0_18px_rgba(16,185,129,0.18)]',
+                          'bg-[#0B1C1E]/90 border-emerald-400/75 shadow-[0_0_16px_rgba(16,185,129,0.18)]',
                       }
                     : key === 'fastest'
                     ? {
                         titleColor: 'text-sky-300',
                         lineBg: 'bg-gradient-to-r from-sky-400 to-blue-500',
                         selectedClass:
-                          'bg-[#0C192C]/90 border-sky-400/75 shadow-[0_0_18px_rgba(56,189,248,0.18)]',
+                          'bg-[#0C192C]/90 border-sky-400/75 shadow-[0_0_16px_rgba(56,189,248,0.18)]',
                       }
                     : {
                         titleColor: 'text-orange-300',
                         lineBg: 'bg-gradient-to-r from-amber-400 to-orange-500',
                         selectedClass:
-                          'bg-[#1B141D]/90 border-orange-400/75 shadow-[0_0_18px_rgba(249,115,22,0.18)]',
+                          'bg-[#1B141D]/90 border-orange-400/75 shadow-[0_0_16px_rgba(249,115,22,0.18)]',
                       };
 
                 return (
@@ -1038,7 +2072,7 @@ export default function App() {
                         setIsPaused(false);
                       }
                     }}
-                    className={`w-full p-2 md:p-3 rounded-md border text-left transition-all cursor-pointer ${
+                    className={`w-full px-2.5 py-1.5 rounded-md border text-left transition-all cursor-pointer ${
                       isSelected
                         ? meta.selectedClass
                         : 'bg-[#05080F]/75 border-slate-800/85 hover:border-slate-600'
@@ -1050,27 +2084,29 @@ export default function App() {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className={`flex items-center gap-1.5 md:gap-2 text-[11px] md:text-xs font-display font-bold tracking-wide ${meta.titleColor}`}
+                        className={`flex items-center gap-1.5 text-[11px] font-display font-bold tracking-wide ${meta.titleColor}`}
                       >
-                        <span className={`inline-block w-2.5 md:w-3 h-1 rounded-full ${meta.lineBg}`} />
+                        <span className={`inline-block w-2.5 h-1 rounded-full ${meta.lineBg}`} />
                         {route.label}
+                        {key === 'science' && route.scienceTargetsVisited.length > 0 && (
+                          <span className="text-[9.5px] font-mono text-amber-300 font-normal">
+                            ({route.scienceTargetsVisited.length} POI)
+                          </span>
+                        )}
                       </span>
-                      <span className="font-mono tabular-nums text-[11px] md:text-xs text-white font-semibold">
+                      <span className="font-mono tabular-nums text-[11px] text-white font-semibold">
                         {route.distanceKm.toFixed(2)} km
                       </span>
                     </div>
-                    <div className="hidden md:block text-[11px] text-slate-300/85 mt-0.5 mb-2">
-                      {route.subtitle}
-                    </div>
 
-                    <div className="grid grid-cols-4 gap-1.5 pt-1.5 md:pt-2 mt-1 md:mt-0 border-t border-slate-700/60 font-mono tabular-nums text-[10px] md:text-[11px]">
+                    <div className="grid grid-cols-4 gap-1 pt-1 mt-1 border-t border-slate-700/60 font-mono tabular-nums text-[10px]">
                       <div>
-                        <div className="text-slate-400 text-[9px] md:text-[10px]">Time</div>
-                        <div className="text-white font-medium">{route.walkTimeMinutes}m</div>
+                        <span className="text-slate-400 text-[8.5px] block leading-none">Time</span>
+                        <span className="text-white font-medium">{route.walkTimeMinutes}m</span>
                       </div>
                       <div>
-                        <div className="text-slate-400 text-[9px] md:text-[10px]">O₂ Req</div>
-                        <div
+                        <span className="text-slate-400 text-[8.5px] block leading-none">O₂ Req</span>
+                        <span
                           className={
                             route.oxygenRequiredPct > 75
                               ? 'text-orange-300 font-semibold'
@@ -1078,17 +2114,17 @@ export default function App() {
                           }
                         >
                           {route.oxygenRequiredPct.toFixed(1)}%
-                        </div>
+                        </span>
                       </div>
                       <div>
-                        <div className="text-slate-400 text-[9px] md:text-[10px]">Battery</div>
-                        <div className="text-sky-300 font-semibold">
+                        <span className="text-slate-400 text-[8.5px] block leading-none">Battery</span>
+                        <span className="text-sky-300 font-semibold">
                           {route.batteryDrainPct.toFixed(1)}%
-                        </div>
+                        </span>
                       </div>
                       <div>
-                        <div className="text-slate-400 text-[9px] md:text-[10px]">Max Slope</div>
-                        <div
+                        <span className="text-slate-400 text-[8.5px] block leading-none">Slope</span>
+                        <span
                           className={
                             route.peakSlopeDeg > SUIT_STEEP_SLOPE_THRESHOLD_DEG
                               ? 'text-rose-400 font-semibold'
@@ -1096,23 +2132,9 @@ export default function App() {
                           }
                         >
                           {route.peakSlopeDeg.toFixed(1)}°
-                        </div>
+                        </span>
                       </div>
                     </div>
-
-                    <div className="mt-1.5 md:mt-2 h-1 w-full rounded-full bg-slate-800/90 overflow-hidden">
-                      <div
-                        className={`h-full ${meta.lineBg}`}
-                        style={{ width: `${Math.min(100, route.oxygenRequiredPct)}%` }}
-                      />
-                    </div>
-
-                    {key === 'science' && route.scienceTargetsVisited.length > 0 && (
-                      <div className="mt-1 md:mt-1.5 text-[10px] md:text-[11px] text-orange-300 font-mono">
-                        Intercepts {route.scienceTargetsVisited.length} science/ice target
-                        {route.scienceTargetsVisited.length > 1 ? 's' : ''}
-                      </div>
-                    )}
                   </button>
                 );
               })}
@@ -1120,19 +2142,19 @@ export default function App() {
           </section>
 
           {/* Live Marswalk Simulation & Emergency Solar Storm Controls */}
-          <section className="p-2.5 md:p-4 rounded-lg ares-panel space-y-2 md:space-y-2.5">
+          <section className="p-2.5 rounded-lg ares-panel space-y-1.5">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-xs md:text-sm font-bold tracking-wide">
+              <h2 className="font-display text-xs font-bold tracking-wide">
                 <span className="ares-text-metallic">EVA </span>
                 <span className="ares-text-solar">EXECUTION</span>
               </h2>
-              <div className="flex items-center gap-1 font-mono text-[11px]">
+              <div className="flex items-center gap-1 font-mono text-[10px]">
                 {([10, 60, 120] as const).map((spd) => (
                   <button
                     key={spd}
                     type="button"
                     onClick={() => setSimSpeedMultiplier(spd)}
-                    className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                    className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
                       simSpeedMultiplier === spd
                         ? 'bg-sky-500/25 text-sky-200 border border-sky-400/50'
                         : 'text-slate-400 hover:text-slate-200'
@@ -1144,20 +2166,20 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={handleStartOrToggleSimulation}
-                className="flex-1 flex items-center justify-center gap-2 py-2 md:py-2.5 px-3 md:px-4 rounded-md bg-gradient-to-r from-sky-500 via-cyan-500 to-blue-600 hover:from-sky-400 hover:via-cyan-400 hover:to-blue-500 border border-sky-300/45 shadow-[0_0_22px_rgba(14,165,233,0.38)] hover:-translate-y-[1px] active:translate-y-0 text-white font-display text-[11px] md:text-xs font-bold tracking-wider transition-all whitespace-nowrap cursor-pointer"
+                className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-md bg-gradient-to-r from-sky-500 via-cyan-500 to-blue-600 hover:from-sky-400 hover:via-cyan-400 hover:to-blue-500 border border-sky-300/45 shadow-[0_0_16px_rgba(14,165,233,0.32)] text-white font-display text-[11px] font-bold tracking-wider transition-all whitespace-nowrap cursor-pointer"
               >
                 {isSimulating && !isPaused ? (
                   <>
-                    <Pause className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                    <Pause className="w-3.5 h-3.5" />
                     PAUSE MARSWALK
                   </>
                 ) : (
                   <>
-                    <Play className="w-3.5 h-3.5 md:w-4 md:h-4 fill-current" />
+                    <Play className="w-3.5 h-3.5 fill-current" />
                     {isPaused ? 'RESUME MARSWALK' : 'SIMULATE MISSION'}
                   </>
                 )}
@@ -1167,310 +2189,287 @@ export default function App() {
                 type="button"
                 onClick={() => resetSimulation(false)}
                 aria-label="Reset Marswalk simulation"
-                className="p-2 md:p-2.5 rounded-md border border-sky-400/35 bg-gradient-to-b from-slate-800/80 to-slate-950/90 text-sky-200 hover:text-white hover:border-sky-400 transition-all cursor-pointer"
+                className="p-1.5 rounded-md border border-sky-400/35 bg-gradient-to-b from-slate-800/80 to-slate-950/90 text-sky-200 hover:text-white hover:border-sky-400 transition-all cursor-pointer"
               >
-                <RotateCcw className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                <RotateCcw className="w-3.5 h-3.5" />
               </button>
             </div>
 
             <button
               type="button"
               onClick={handleTriggerSolarStorm}
-              className={`w-full flex items-center justify-center gap-2 py-2 md:py-2.5 px-3 md:px-4 rounded-md font-display text-[11px] md:text-xs font-bold tracking-wider transition-all whitespace-nowrap cursor-pointer hover:-translate-y-[1px] active:translate-y-0 ${
+              className={`w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-md font-display text-[11px] font-bold tracking-wider transition-all whitespace-nowrap cursor-pointer ${
                 hazardAlert?.active
-                  ? 'bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 border border-emerald-300/45 shadow-[0_0_20px_rgba(34,197,94,0.32)] text-white'
-                  : 'bg-gradient-to-r from-orange-600 via-amber-600 to-rose-600 hover:from-orange-500 hover:via-amber-500 hover:to-rose-500 border border-amber-300/45 shadow-[0_0_20px_rgba(249,115,22,0.35)] text-white'
+                  ? 'bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 border border-emerald-300/45 shadow-[0_0_14px_rgba(34,197,94,0.3)] text-white'
+                  : 'bg-gradient-to-r from-orange-600 via-amber-600 to-rose-600 hover:from-orange-500 hover:via-amber-500 hover:to-rose-500 border border-amber-300/45 shadow-[0_0_14px_rgba(249,115,22,0.3)] text-white'
               }`}
             >
               {hazardAlert?.active ? (
                 <>
-                  <ShieldCheck className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                   CLEAR STORM ALERT &amp; RESET
                 </>
               ) : (
                 <>
-                  <AlertTriangle className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
-                  TRIGGER SOLAR STORM / DUST ALERT
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  TRIGGER SOLAR STORM ALERT
                 </>
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={handleExportEvaPlan}
-              className="w-full flex items-center justify-center gap-2 py-1.5 md:py-2 px-3 md:px-4 rounded-md border border-sky-400/35 bg-[#070C16]/85 hover:bg-sky-950/55 hover:border-sky-400/70 text-sky-200 hover:text-white font-display text-[11px] md:text-xs font-semibold tracking-wider transition-all whitespace-nowrap cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              {exportConfirmed ? 'EVA PLAN EXPORTED (.JSON)' : 'Export EVA Plan (.JSON)'}
-            </button>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={handleExportEvaPlan}
+                className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-md border border-sky-400/35 bg-[#070C16]/85 hover:bg-sky-950/55 hover:border-sky-400/70 text-sky-200 hover:text-white font-display text-[10.5px] font-semibold tracking-wide transition-all whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-3 h-3 text-sky-400 shrink-0" />
+                {exportConfirmed ? 'EXPORTED' : 'Export .JSON'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playTelemetryChirp(soundEnabled);
+                  setMissionBriefOpen(true);
+                }}
+                className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-md border border-orange-400/35 bg-[#0E0B14]/85 hover:bg-orange-950/45 hover:border-orange-400/70 text-orange-200 hover:text-white font-display text-[10.5px] font-semibold tracking-wide transition-all whitespace-nowrap cursor-pointer"
+              >
+                <Printer className="w-3 h-3 text-orange-400 shrink-0" />
+                Print Brief (PDF)
+              </button>
+            </div>
+          </section>
+
+          {/* Compact Buddy Crew & Sample Payload Brief (Utilizes Left Column Space Cleanly) */}
+          <section className="p-2.5 rounded-lg ares-panel space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                <h2 className="font-display text-xs font-bold tracking-wide">
+                  <span className="ares-text-metallic">CREW </span>
+                  <span className="ares-text-solar">BUDDY STATUS</span>
+                </h2>
+              </div>
+              <span
+                className={`font-mono tabular-nums text-[9.5px] font-semibold ${
+                  eva2State.proximityWarning ? 'text-amber-300' : 'text-emerald-300'
+                }`}
+              >
+                {eva2State.separationMeters} m sep
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-slate-700/60 font-mono tabular-nums text-[10px]">
+              <div>
+                <div className="text-[8.5px] text-slate-400">EVA-1 O₂</div>
+                <div className={remainingO2Pct < 25 ? 'text-rose-400 font-semibold' : 'text-cyan-300 font-semibold'}>
+                  {remainingO2Pct.toFixed(0)}%
+                </div>
+              </div>
+              <div>
+                <div className="text-[8.5px] text-slate-400">EVA-2 O₂</div>
+                <div className={eva2RemainingO2Pct < 25 ? 'text-rose-400 font-semibold' : 'text-violet-300 font-semibold'}>
+                  {eva2RemainingO2Pct.toFixed(0)}%
+                </div>
+              </div>
+              <div>
+                <div className="text-[8.5px] text-slate-400">Cores</div>
+                <div className="text-amber-300 font-semibold">
+                  {collectedSamples.length} · {samplePayloadImpact.totalMassKg.toFixed(1)}kg
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={handleToggleUmbilical}
+                className={`flex-1 py-1 px-2 rounded border font-mono text-[9.5px] font-semibold transition-colors cursor-pointer ${
+                  umbilicalShared
+                    ? 'bg-emerald-500/20 border-emerald-400/70 text-emerald-200'
+                    : 'bg-[#050811]/85 border-slate-700/80 hover:border-sky-400/50 text-slate-300'
+                }`}
+              >
+                {umbilicalShared ? 'Umbilical: LINKED' : 'Buddy Umbilical'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('analytics')}
+                className="py-1 px-2 rounded border border-orange-400/40 bg-[#0D0A14]/85 hover:border-orange-400 text-orange-200 font-mono text-[9.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Analytics →
+              </button>
+            </div>
           </section>
         </aside>
 
-        {/* Right Main Viewport: Map Stage + Bottom Engineering Telemetry Tray */}
-        <div className="flex-1 flex flex-col gap-2.5 md:gap-4 min-w-0">
-          <MarsMapCanvas
-            zone={zone}
-            activeLayers={activeLayers}
-            clickMode={clickMode}
-            startCoord={startCoord}
-            targetCoord={targetCoord}
-            routes={comparativeRoutes}
-            selectedStrategy={selectedStrategy}
-            emergencyRoute={emergencyRoute}
-            hazardAlert={hazardAlert}
-            uhfShadowGrid={uhfShadowGrid}
-            astronautPos={{ x: interpolated.x, y: interpolated.y }}
-            astronautHeadingRad={interpolated.headingRad}
-            scoutRover={{
-              active: scoutRoverState.active,
-              x: scoutRoverState.x,
-              y: scoutRoverState.y,
-              headingRad: scoutRoverState.headingRad,
-              isClear: scoutRoverState.isClear,
-            }}
-            isSimulating={isSimulating && !isPaused}
-            visorHudActive={visorHudActive}
-            remainingO2Pct={remainingO2Pct}
-            heartRateBpm={heartRateBpm}
-            metabolicKcalHr={metabolicKcalHr}
-            onMapClick={handleMapClick}
-            onSelectTargetFromPoi={handleSelectTargetFromPoi}
-            onPoiPing={() => playRadarPing(soundEnabled)}
-          />
-
-          {/* Bottom Engineering & Life-Support Telemetry Tray */}
-          <section className="grid grid-cols-1 xl:grid-cols-12 gap-3 md:gap-4 p-2.5 md:p-4 rounded-lg ares-panel !border-2 !border-black ring-1 ring-sky-400/20 shadow-[0_12px_36px_rgba(0,0,0,0.85)]">
-            {/* Live Suit & Navigation Telemetry Metrics */}
-            <div className="xl:col-span-6 flex flex-col justify-between gap-2 md:gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 md:gap-2 text-xs font-semibold">
-                  <Compass className="w-3.5 h-3.5 md:w-4 md:h-4 text-sky-400" />
-                  <span className="font-display text-xs md:text-sm font-bold ares-text-metallic">
-                    {hazardAlert?.active
-                      ? emergencyRoute?.label ?? 'Emergency Shelter Detour'
-                      : `${activeRoute.label} · EVA-1 Telemetry`}
-                  </span>
-                </div>
-
-                <div className="font-mono tabular-nums text-[11px] md:text-xs">
-                  {arrivedAtShelter ? (
-                    <span className="text-emerald-400 font-semibold">
-                      ● Shelter Reached · Shielding Active
-                    </span>
-                  ) : arrivedAtDestination ? (
-                    <span className="text-emerald-400 font-semibold">
-                      ● Waypoint Reached
-                    </span>
-                  ) : hazardAlert?.active ? (
-                    <span className="text-orange-400 font-semibold">
-                      ▲ Emergency Re-Route Active
-                    </span>
-                  ) : isSimulating && !isPaused ? (
-                    <span className="text-sky-300 font-semibold">
-                      ● EVA Traverse In Progress
-                    </span>
-                  ) : (
-                    <span className="text-emerald-400 font-semibold">
-                      ● Mission Plan Nominal
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Tabular Telemetry Readout Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 md:gap-3 pt-1.5 md:pt-2 border-t border-slate-700/60">
-                <div>
-                  <div className="text-[10px] md:text-[11px] text-slate-400 flex items-center gap-1">
-                    <MapPin className="w-3 h-3 text-sky-400" />
-                    Distance
-                  </div>
-                  <div className="font-mono tabular-nums text-base md:text-lg font-bold text-sky-200 mt-0.5">
-                    {currentDistanceKm.toFixed(2)}
-                    <span className="text-xs text-slate-400 ml-1">km</span>
-                  </div>
-                  <div className="font-mono tabular-nums text-[10px] md:text-[11px] text-slate-400">
-                    {currentRemainingKm.toFixed(2)} km left
-                  </div>
-                </div>
-
-                <div>
-                  <div className="text-[10px] md:text-[11px] text-slate-400 flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-orange-400" />
-                    Walk Time
-                  </div>
-                  <div className="font-mono tabular-nums text-base md:text-lg font-bold text-orange-300 mt-0.5">
-                    {Math.round(currentElapsedMin)}
-                    <span className="text-xs text-slate-400 ml-1">min</span>
-                  </div>
-                  <div className="font-mono tabular-nums text-[10px] md:text-[11px] text-slate-400">
-                    Est {activeRoute.walkTimeMinutes} min leg
-                  </div>
-                </div>
-
-                <div
-                  className={`transition-all ${
-                    demoStep === 2
-                      ? 'rounded-md p-1.5 -m-1.5 bg-emerald-500/15 ring-2 ring-emerald-400 shadow-[0_0_24px_rgba(52,211,153,0.45)]'
-                      : ''
-                  }`}
-                >
-                  <div className="text-[10px] md:text-[11px] text-slate-400 flex items-center justify-between gap-1">
-                    <span>Suit O₂ Reserve</span>
-                    {demoStep === 2 && (
-                      <span className="px-1 py-0.5 rounded bg-emerald-500/25 text-emerald-300 font-mono text-[9px] font-bold uppercase tracking-wider">
-                        xEMU O₂
-                      </span>
-                    )}
-                  </div>
-                  <div
-                    className={`font-mono tabular-nums text-base md:text-lg font-bold mt-0.5 ${
-                      remainingO2Pct < 25 ? 'text-rose-400' : 'text-emerald-300'
-                    }`}
-                  >
-                    {remainingO2Pct.toFixed(1)}
-                    <span className="text-xs text-slate-400 ml-0.5">%</span>
-                  </div>
-                  <div className="mt-1 h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
-                    <div
-                      className={`h-full transition-all ${
-                        remainingO2Pct < 25
-                          ? 'bg-rose-500'
-                          : 'bg-gradient-to-r from-emerald-400 to-green-500'
-                      }`}
-                      style={{ width: `${remainingO2Pct}%` }}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <div className="text-[10px] md:text-[11px] text-slate-400 flex items-center gap-1">
-                    <BatteryCharging className="w-3 h-3 text-sky-400" />
-                    PLSS Battery
-                  </div>
-                  <div
-                    className={`font-mono tabular-nums text-base md:text-lg font-bold mt-0.5 ${
-                      remainingBatteryPct < 25 ? 'text-orange-400' : 'text-sky-300'
-                    }`}
-                  >
-                    {remainingBatteryPct.toFixed(1)}
-                    <span className="text-xs text-slate-400 ml-0.5">%</span>
-                  </div>
-                  <div className="mt-1 h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
-                    <div
-                      className={`h-full transition-all ${
-                        remainingBatteryPct < 25
-                          ? 'bg-orange-500'
-                          : 'bg-gradient-to-r from-sky-400 to-cyan-400'
-                      }`}
-                      style={{ width: `${remainingBatteryPct}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Secondary Live Environmental Row */}
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-2 border-t border-slate-700/60 font-mono tabular-nums text-[11px] text-slate-300">
-                <span className="text-sky-300">
-                  Pos: {liveLatLon.latFormatted}, {liveLatLon.lonFormatted}
-                </span>
-                <span>Slope: {interpolated.slopeDeg.toFixed(1)}°</span>
-                <span>Wind: {liveCell.windSpeedMs.toFixed(1)} m/s</span>
-                <span
-                  className={
-                    liveCell.radiationMsVPerHr > 0.5 ? 'text-rose-400 font-semibold' : ''
-                  }
-                >
-                  Rad: {liveCell.radiationMsVPerHr.toFixed(3)} mSv/h
-                </span>
-                <span className="text-emerald-300">Load: {metabolicKcalHr} kcal/h</span>
-              </div>
-
-              {/* Line-of-Sight (LOS) UHF Comm Link Status Indicator */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-700/60 font-mono tabular-nums text-[11px]">
-                <div className="flex items-center gap-1.5">
-                  <Radio
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      commLinkStatus.status === 'STRONG' ? 'text-emerald-400' : 'text-amber-400'
-                    }`}
-                  />
-                  <span className="text-slate-400">UHF Comm Link:</span>
-                  <span
-                    className={
-                      commLinkStatus.status === 'STRONG'
-                        ? 'text-emerald-400 font-semibold'
-                        : 'text-amber-400 font-semibold'
-                    }
-                  >
-                    {commLinkStatus.label}
-                  </span>
-                </div>
-                <span className="text-slate-400 text-[10.5px]">
-                  {commLinkStatus.status === 'SHADOW'
-                    ? `Terrain occlusion +${commLinkStatus.maxObstructionM} m · ${commLinkStatus.signalStrengthPct}% RF`
-                    : `Clear LOS (${commLinkStatus.baseAntennaHeightM}m mast → ${commLinkStatus.suitAntennaHeightM}m suit)`}
-                </span>
-              </div>
-
-              {/* Autonomous Companion Scout Rover Sync Row */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-700/60 font-mono tabular-nums text-[11px]">
-                <div className="flex items-center gap-1.5">
-                  <Bot
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      scoutRoverState.active
-                        ? scoutRoverState.isClear
-                          ? 'text-teal-400'
-                          : 'text-amber-400'
-                        : 'text-slate-400'
-                    }`}
-                  />
-                  <span className="text-slate-400">Scout Rover → ARES-AI:</span>
-                  {scoutRoverState.active ? (
-                    <span
-                      className={
-                        scoutRoverState.isClear
-                          ? 'text-teal-300 font-semibold'
-                          : 'text-amber-400 font-semibold'
-                      }
-                    >
-                      {scoutRoverState.statusLabel}
-                    </span>
-                  ) : (
-                    <span className="text-slate-300 font-medium">STANDBY (200m Lead)</span>
-                  )}
-                </div>
-                <span className="text-slate-400 text-[10.5px]">
-                  {scoutRoverState.active
-                    ? `200m ahead · Slope ${scoutRoverState.slopeDeg.toFixed(1)}° · Rad ${scoutRoverState.radiationMsVPerHr.toFixed(2)} mSv/h`
-                    : 'Auto-deploys on Simulate Mission'}
-                </span>
-              </div>
-            </div>
-
-            {/* Dual-Axis Elevation & Slope SVG Chart */}
-            <div className="xl:col-span-6 xl:border-l xl:border-slate-700/60 xl:pl-4">
-              <ElevationProfileChart
-                route={activeRoute}
-                progressRatio={progressRatio}
-                isEmergency={Boolean(hazardAlert?.active)}
-              />
-            </div>
-          </section>
+        {/* Right Main Viewport: Flows in Unified Page Scroll for Wide, Unobstructed Mars Map */}
+        <div className="flex-1 flex flex-col min-w-0">
+          {activeTab === 'tactical' ? (
+            <MarsMapCanvas
+              zone={zone}
+              activeLayers={activeLayers}
+              clickMode={clickMode}
+              startCoord={startCoord}
+              targetCoord={targetCoord}
+              routes={comparativeRoutes}
+              selectedStrategy={selectedStrategy}
+              emergencyRoute={emergencyRoute}
+              hazardAlert={hazardAlert}
+              uhfShadowGrid={uhfShadowGrid}
+              astronautPos={{ x: interpolated.x, y: interpolated.y }}
+              astronautHeadingRad={interpolated.headingRad}
+              eva2Pos={{ x: eva2State.x, y: eva2State.y }}
+              eva2HeadingRad={eva2State.headingRad}
+              separationMeters={eva2State.separationMeters}
+              umbilicalShared={umbilicalShared}
+              scoutRover={{
+                active: scoutRoverState.active,
+                x: scoutRoverState.x,
+                y: scoutRoverState.y,
+                headingRad: scoutRoverState.headingRad,
+                isClear: scoutRoverState.isClear,
+                progressRatio: scoutRoverState.progressRatio,
+                wheelSlipPct: scoutRoverState.hazcam.wheelSlipPct,
+                pitchDeg: scoutRoverState.hazcam.pitchDeg,
+                rollDeg: scoutRoverState.hazcam.rollDeg,
+                relayActive: Boolean(commLinkStatus.relayActive),
+                relayModeLabel: commLinkStatus.relayActive
+                  ? 'ACTIVE · STRONG'
+                  : commLinkStatus.status === 'SHADOW'
+                  ? 'RELAY NEEDED'
+                  : 'STANDBY',
+                isMoving: scoutRoverState.isMoving,
+              }}
+              manualRoverTrail={manualRoverTrail}
+              driveRoverActive={driveRoverActive}
+              onToggleDriveRover={handleToggleDriveRover}
+              onSetDriveInput={setDpadDir}
+              isSimulating={isSimulating && !isPaused}
+              visorHudActive={visorHudActive}
+              remainingO2Pct={remainingO2Pct}
+              heartRateBpm={heartRateBpm}
+              metabolicKcalHr={metabolicKcalHr}
+              collectedSamples={collectedSamples}
+              nearbySciencePoi={nearbySciencePoi}
+              onCollectSample={handleCollectSample}
+              onMapClick={handleMapClick}
+              onSelectTargetFromPoi={handleSelectTargetFromPoi}
+              onPoiPing={() => playRadarPing(soundEnabled)}
+              roverPhotos={roverPhotos}
+              roverFeedStatus={roverPhotosStatus}
+              liveStatusStrip={{
+                o2Pct: remainingO2Pct,
+                batteryPct: remainingBatteryPct,
+                uhfStatus: commLinkStatus.status,
+                uhfLabel: commLinkStatus.label,
+                isSimulating,
+                isPaused,
+                hazardActive: Boolean(hazardAlert?.active),
+                onToggleSimulation: handleStartOrToggleSimulation,
+                onResetSimulation: () => resetSimulation(false),
+                onTriggerSolarStorm: handleTriggerSolarStorm,
+              }}
+            />
+          ) : (
+            <TelemetryAnalyticsView
+              zone={zone}
+              activeRoute={activeRoute}
+              emergencyRoute={emergencyRoute}
+              hazardAlert={hazardAlert}
+              progressRatio={progressRatio}
+              currentDistanceKm={currentDistanceKm}
+              currentRemainingKm={currentRemainingKm}
+              currentElapsedMin={currentElapsedMin}
+              liveLatLon={liveLatLon}
+              interpolated={interpolated}
+              liveCell={liveCell}
+              metabolicKcalHr={metabolicKcalHr}
+              heartRateBpm={heartRateBpm}
+              remainingO2Pct={remainingO2Pct}
+              remainingBatteryPct={remainingBatteryPct}
+              eva2State={eva2State}
+              eva2RemainingO2Pct={eva2RemainingO2Pct}
+              eva2RemainingBatteryPct={eva2RemainingBatteryPct}
+              eva2LagHold={eva2LagHold}
+              umbilicalShared={umbilicalShared}
+              onToggleBuddyLag={handleToggleBuddyLag}
+              onToggleUmbilical={handleToggleUmbilical}
+              diurnalState={diurnalState}
+              solBaseHours={solBaseHours}
+              onSelectSolHour={handleSelectSolHour}
+              collectedSamples={collectedSamples}
+              nearbySciencePoi={nearbySciencePoi}
+              payloadMassKg={samplePayloadImpact.totalMassKg}
+              extraKcalHr={samplePayloadImpact.extraKcalHr}
+              o2RateMultiplier={samplePayloadImpact.o2RateMultiplier}
+              onCollectSample={handleCollectSample}
+              commLinkStatus={commLinkStatus}
+              scoutRoverState={scoutRoverState}
+              driveRoverActive={driveRoverActive}
+              exportConfirmed={exportConfirmed}
+              onExportJson={handleExportEvaPlan}
+              onOpenPrintBrief={() => {
+                playTelemetryChirp(soundEnabled);
+                setMissionBriefOpen(true);
+              }}
+            />
+          )}
         </div>
       </main>
 
-      <HelmetVisorOverlay
-        active={visorHudActive}
-        elevationM={interpolated.elevationM}
-        scoutStatusLabel={scoutRoverState.statusLabel}
-        isHazardActive={Boolean(hazardAlert?.active)}
-      />
+      <div className="no-print">
+        <HelmetVisorOverlay
+          active={visorHudActive}
+          elevationM={interpolated.elevationM}
+          scoutStatusLabel={scoutRoverState.statusLabel}
+          isHazardActive={Boolean(hazardAlert?.active)}
+        />
+      </div>
 
-      <NasaDataSourcesDrawer
-        open={dataDrawerOpen}
-        onClose={() => setDataDrawerOpen(false)}
-        donkiStatus={donkiStatus}
+      <div className="no-print">
+        <NasaDataSourcesDrawer
+          open={dataDrawerOpen}
+          onClose={() => setDataDrawerOpen(false)}
+          donkiStatus={donkiStatus}
+          donkiEvents={donkiEvents}
+          onSyncDonki={queryLiveDonki}
+        />
+        <LiveMarsIntelDrawer
+          open={marsIntelDrawerOpen}
+          onClose={() => setMarsIntelDrawerOpen(false)}
+          activeZoneId={zoneId}
+          sectorDiurnalTempC={diurnalState.ambientTempC}
+          roverPhotos={roverPhotos}
+          roverFeedStatus={roverPhotosStatus}
+          roverStats={roverStats}
+          onRefreshRoverPhotos={() => void queryLivePerseverance()}
+          onJumpToLandmark={handleJumpToLandmark}
+        />
+      </div>
+
+      <MissionBriefModal
+        open={missionBriefOpen}
+        onClose={() => setMissionBriefOpen(false)}
+        zone={zone}
+        startCoord={startCoord}
+        targetCoord={targetCoord}
+        activeRoute={activeRoute}
+        commLinkStatus={commLinkStatus}
+        hazardAlert={hazardAlert}
+        diurnalState={diurnalState}
+        eva1O2Pct={remainingO2Pct}
+        eva1BatteryPct={remainingBatteryPct}
+        eva1HeartRateBpm={heartRateBpm}
+        eva2O2Pct={eva2RemainingO2Pct}
+        eva2BatteryPct={eva2RemainingBatteryPct}
+        eva2HeartRateBpm={eva2State.heartRateBpm}
+        separationMeters={eva2State.separationMeters}
+        umbilicalShared={umbilicalShared}
+        collectedSamples={collectedSamples}
+        payloadMassKg={samplePayloadImpact.totalMassKg}
         donkiEvents={donkiEvents}
-        onSyncDonki={queryLiveDonki}
       />
 
       {/* Automated 12-Second Demo Guided Caption Bar */}
@@ -1479,7 +2478,7 @@ export default function App() {
           role="region"
           aria-live="polite"
           aria-label="Demo Guided Showcase"
-          className="fixed bottom-3 left-1/2 -translate-x-1/2 z-50 w-[min(94vw,660px)] rounded-xl bg-[#050914]/94 backdrop-blur-md border border-sky-400/50 shadow-[0_14px_40px_rgba(0,0,0,0.9),0_0_26px_rgba(56,189,248,0.24)] px-3.5 py-2.5"
+          className="no-print fixed bottom-3 left-1/2 -translate-x-1/2 z-50 w-[min(94vw,660px)] rounded-xl bg-[#050914]/94 backdrop-blur-md border border-sky-400/50 shadow-[0_14px_40px_rgba(0,0,0,0.9),0_0_26px_rgba(56,189,248,0.24)] px-3.5 py-2.5"
         >
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <div className="flex items-center gap-2">
@@ -1537,6 +2536,48 @@ export default function App() {
               style={{ width: `${Math.min(100, (demoElapsedMs / 12000) * 100)}%` }}
             />
           </div>
+        </div>
+      )}
+
+      {/* Automated 35-Second Pitch Video Caption Banner */}
+      <PitchCaptionBanner
+        active={pitchActive}
+        isRecording={pitchRecording}
+        elapsedMs={pitchElapsedMs}
+        onStop={() => stopPitchShowcase(true)}
+      />
+
+      {/* Non-intrusive Recording Status / Save Confirmation / Permission Notice */}
+      {pitchNotice && (
+        <div
+          role="status"
+          className={`no-print fixed top-14 right-3 z-[80] max-w-sm rounded-lg border px-3.5 py-2.5 shadow-[0_12px_34px_rgba(0,0,0,0.88)] backdrop-blur-md text-xs ${
+            pitchNotice.kind === 'saved'
+              ? 'bg-emerald-950/92 border-emerald-400/70 text-emerald-100'
+              : 'bg-[#17090D]/95 border-rose-400/65 text-rose-100'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2.5">
+            <span className="leading-snug font-medium">{pitchNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setPitchNotice(null)}
+              className="text-slate-300 hover:text-white font-mono text-[11px] shrink-0 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+          {pitchNotice.canFallbackPreview && (
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => launchPitchSequence(false)}
+                className="px-2.5 py-1 rounded bg-sky-500/25 hover:bg-sky-500/40 border border-sky-400/60 text-sky-100 font-display text-[11px] font-bold cursor-pointer"
+              >
+                ▶ Run 35s Pitch Preview Only
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

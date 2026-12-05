@@ -121,3 +121,68 @@ export function playKlaxonAlarm(enabled: boolean): void {
     oscB.stop(start + 0.25);
   }
 }
+
+let lastSpokenText = '';
+let lastSpokenAt = 0;
+
+/** Stops any queued or in-progress ARES-AI speech synthesis */
+export function cancelAresSpeech(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+  } catch {
+    // Ignore environments where speechSynthesis cancel throws
+  }
+}
+
+/**
+ * ARES-AI Voice Telemetry via browser-native Web Speech API (window.speechSynthesis).
+ * Speaks concise NASA Mission Control callouts when voice telemetry is toggled on.
+ */
+export function speakAresCallout(
+  text: string,
+  enabled: boolean,
+  priority: 'normal' | 'urgent' = 'normal'
+): void {
+  if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+
+  const now = Date.now();
+  if (priority !== 'urgent' && text === lastSpokenText && now - lastSpokenAt < 5000) {
+    return;
+  }
+  if (priority !== 'urgent' && now - lastSpokenAt < 1800) {
+    return;
+  }
+
+  lastSpokenText = text;
+  lastSpokenAt = now;
+
+  try {
+    const synth = window.speechSynthesis;
+    if (priority === 'urgent') {
+      synth.cancel();
+    } else if (synth.speaking) {
+      return;
+    }
+
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 1.04;
+    utterance.pitch = 0.96;
+    utterance.volume = 0.88;
+
+    const voices = synth.getVoices();
+    const preferred = voices.find(
+      (v) =>
+        v.lang.startsWith('en') &&
+        /samantha|alex|daniel|google us english|microsoft aria|microsoft david/i.test(v.name)
+    );
+    if (preferred) {
+      utterance.voice = preferred;
+    }
+
+    synth.speak(utterance);
+  } catch {
+    // Gracefully degrade if Web Speech API is blocked
+  }
+}
+

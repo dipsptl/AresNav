@@ -4,12 +4,14 @@ interface TransparentLogoProps {
   src: string;
   alt: string;
   className?: string;
+  hideBuiltInTagline?: boolean;
 }
 
 export const TransparentLogo: React.FC<TransparentLogoProps> = ({
   src,
   alt,
   className = 'h-15 w-auto object-contain select-none',
+  hideBuiltInTagline = false,
 }) => {
   const [processedSrc, setProcessedSrc] = useState<string>(src);
   const [failed, setFailed] = useState(false);
@@ -52,6 +54,14 @@ export const TransparentLogo: React.FC<TransparentLogoProps> = ({
             } else if (maxCh < 52) {
               alpha = Math.round(((maxCh - 18) / 34) * 255);
             }
+
+            if (hideBuiltInTagline && y >= h * 0.67) {
+              const isGreenTail = x >= w * 0.185 && g > r + 18 && g > b + 24;
+              if (x >= w * 0.235 || isGreenTail) {
+                alpha = 0;
+              }
+            }
+
             data[idx + 3] = alpha;
 
             if (alpha > 16) {
@@ -99,7 +109,7 @@ export const TransparentLogo: React.FC<TransparentLogoProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [src]);
+  }, [src, hideBuiltInTagline]);
 
   if (failed) {
     return (

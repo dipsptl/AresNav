@@ -73,6 +73,11 @@ export interface LandingZone {
   name: string;
   regionSubtitle: string;
   missionReference: string;
+  craterDiameterLabel: string;
+  geologicalComposition: string;
+  nasaMissionStatus: string;
+  historicalMissionDetail: string;
+  co2Pct: number;
   centerLat: number; // +N, -S
   centerLon: number; // degrees E
   datumElevationM: number;
@@ -161,6 +166,9 @@ export interface CommLinkStatus {
   shadowedRouteRatio: number;
   baseAntennaHeightM: number;
   suitAntennaHeightM: number;
+  relayActive?: boolean;
+  relayElevationM?: number;
+  relaySource?: 'DIRECT' | 'ROVER_RELAY';
 }
 
 export interface DonkiFlareEvent {
@@ -169,5 +177,27 @@ export interface DonkiFlareEvent {
   beginTime: string;
   sourceLocation: string;
   note: string;
+}
+
+export interface CollectedSample {
+  targetId: string;
+  name: string;
+  kind: 'geology' | 'water_ice';
+  instrument: string;
+  massKg: number;
+  biosignatureReading: string;
+  mineralComposition: string;
+  collectedAtLmst: string;
+}
+
+export interface CrewMemberTelemetry {
+  id: 'EVA-1' | 'EVA-2';
+  role: string;
+  x: number;
+  y: number;
+  headingRad: number;
+  remainingO2Pct: number;
+  remainingBatteryPct: number;
+  heartRateBpm: number;
 }
 

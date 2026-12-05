@@ -6,21 +6,23 @@ interface ElevationProfileChartProps {
   route: ComputedRoute;
   progressRatio: number;
   isEmergency: boolean;
+  heightClassName?: string;
 }
 
 export const ElevationProfileChart: React.FC<ElevationProfileChartProps> = ({
   route,
   progressRatio,
   isEmergency,
+  heightClassName = 'h-[210px] xl:h-[240px]',
 }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  const width = 580;
-  const height = 168;
-  const padL = 46;
-  const padR = 36;
-  const padT = 14;
-  const padB = 24;
+  const width = 680;
+  const height = 210;
+  const padL = 48;
+  const padR = 38;
+  const padT = 16;
+  const padB = 26;
   const plotW = width - padL - padR;
   const plotH = height - padT - padB;
 
@@ -109,25 +111,25 @@ export const ElevationProfileChart: React.FC<ElevationProfileChartProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full justify-between gap-2">
+    <div className="flex flex-col h-full justify-between gap-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-3 text-xs">
-          <span className="font-display font-bold text-sm ares-text-metallic">
+        <div className="flex items-center gap-2.5 text-xs">
+          <span className="font-display font-bold text-xs sm:text-sm ares-text-metallic">
             Traverse Elevation &amp; Slope Profile
           </span>
           <span className="text-slate-600" aria-hidden="true">·</span>
-          <span className="flex items-center gap-1.5 text-[11px] font-mono text-sky-400">
+          <span className="flex items-center gap-1.5 text-[10.5px] font-mono text-sky-400">
             <span className="inline-block w-2.5 h-0.5 bg-sky-400" />
             Elev (m)
           </span>
-          <span className="flex items-center gap-1.5 text-[11px] font-mono text-orange-400">
+          <span className="flex items-center gap-1.5 text-[10.5px] font-mono text-orange-400">
             <span className="inline-block w-2.5 h-0.5 bg-orange-400" />
             Slope (°)
           </span>
         </div>
 
         {activePoint ? (
-          <div className="text-[11px] font-mono tabular-nums text-slate-200">
+          <div className="text-[10.5px] font-mono tabular-nums text-slate-200">
             {activePoint.distanceKm.toFixed(2)} km · {activePoint.elevationM} m ·{' '}
             <span
               className={
@@ -140,7 +142,7 @@ export const ElevationProfileChart: React.FC<ElevationProfileChartProps> = ({
             </span>
           </div>
         ) : (
-          <div className="text-[11px] font-mono tabular-nums text-slate-400">
+          <div className="text-[10.5px] font-mono tabular-nums text-slate-400">
             Peak {route.peakSlopeDeg.toFixed(1)}° · Avg {route.avgSlopeDeg.toFixed(1)}°
           </div>
         )}
@@ -150,7 +152,7 @@ export const ElevationProfileChart: React.FC<ElevationProfileChartProps> = ({
         viewBox={`0 0 ${width} ${height}`}
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
-        className="w-full h-[164px] select-none cursor-crosshair bg-[#060910]/90 rounded-md border border-slate-800/80"
+        className={`w-full ${heightClassName} select-none cursor-crosshair bg-[#060910]/90 rounded-md border border-slate-800/80`}
         role="img"
         aria-label="Route elevation and slope profile chart"
       >

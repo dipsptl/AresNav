@@ -669,13 +669,93 @@ function raycastObstructionMeters(
   return { maxObstructionM, totalDistM };
 }
 
+const UHF_ROVER_RELAY_MAST_M = 3.6;
+
+export interface RoverRelayInput {
+  active: boolean;
+  x: number;
+  y: number;
+}
+
+/**
+ * Finds the best elevated point along the planned route where the Scout Rover
+ * can hold relay station to bridge a UHF terrain shadow between Base and Crew.
+ */
+export function findBestRoverRelayProgress(
+  zone: LandingZone,
+  baseCoord: NormalizedCoord,
+  route: ComputedRoute
+): number | null {
+  const pts = route.points;
+  if (pts.length < 3) return null;
+
+  const baseHeightM = sampleElevationBilinear(zone, baseCoord) + UHF_BASE_ANTENNA_M;
+  const totalD = Math.max(0.01, route.distanceKm);
+
+  let bestProgress: number | null = null;
+  let bestScore = -Infinity;
+
+  // Evaluate interior waypoints (15%..80% of route) for elevated relay vantage
+  for (let i = 1; i < pts.length - 1; i++) {
+    const cand = pts[i];
+    const progress = cand.distanceKm / totalD;
+    if (progress < 0.14 || progress > 0.82) continue;
+
+    const candTerrainM = sampleElevationBilinear(zone, cand);
+    const candHeightM = candTerrainM + UHF_ROVER_RELAY_MAST_M;
+
+    const { maxObstructionM: baseToCandObsM } = raycastObstructionMeters(
+      zone,
+      baseCoord,
+      baseHeightM,
+      cand,
+      candHeightM,
+      18
+    );
+
+    if (baseToCandObsM > 8.5) continue;
+
+    // Count how many downstream points (from candidate onward) gain clear LOS from this ridge
+    let clearedDownstream = 0;
+    let totalDownstream = 0;
+    for (let j = i + 1; j < pts.length; j++) {
+      totalDownstream += 1;
+      const targetPt = pts[j];
+      const targetHeightM = sampleElevationBilinear(zone, targetPt) + UHF_SUIT_ANTENNA_M;
+      const { maxObstructionM: candToTargetObsM } = raycastObstructionMeters(
+        zone,
+        cand,
+        candHeightM,
+        targetPt,
+        targetHeightM,
+        16
+      );
+      if (candToTargetObsM <= 7.5) {
+        clearedDownstream += 1;
+      }
+    }
+
+    const clearRatio = totalDownstream > 0 ? clearedDownstream / totalDownstream : 0;
+    const score = clearRatio * 120 + (candTerrainM - (baseHeightM - UHF_BASE_ANTENNA_M)) * 0.45 - baseToCandObsM * 2;
+    if (clearRatio >= 0.5 && score > bestScore) {
+      bestScore = score;
+      bestProgress = progress;
+    }
+  }
+
+  return bestProgress;
+}
+
 export function computeUHFCommLinkLOS(
   zone: LandingZone,
   baseCoord: NormalizedCoord,
   route: ComputedRoute,
-  hazard?: HazardAlertState | null
+  hazard?: HazardAlertState | null,
+  roverRelay?: RoverRelayInput | null,
+  astronautPos?: NormalizedCoord | null
 ): CommLinkStatus {
-  const baseHeightM = sampleElevationBilinear(zone, baseCoord) + UHF_BASE_ANTENNA_M;
+  const baseTerrainElevM = sampleElevationBilinear(zone, baseCoord);
+  const baseHeightM = baseTerrainElevM + UHF_BASE_ANTENNA_M;
   const pts = route.points;
 
   if (pts.length === 0) {
@@ -689,6 +769,8 @@ export function computeUHFCommLinkLOS(
       shadowedRouteRatio: 0,
       baseAntennaHeightM: UHF_BASE_ANTENNA_M,
       suitAntennaHeightM: UHF_SUIT_ANTENNA_M,
+      relayActive: false,
+      relaySource: 'DIRECT',
     };
   }
 
@@ -734,11 +816,94 @@ export function computeUHFCommLinkLOS(
   const rawSignal = Math.round(
     clamp(100 - distancePenalty - dustPenalty - diffractionPenalty, 14, 99)
   );
-  const isShadow = blockedSegments > 0 && (shadowedRouteRatio >= 0.08 || maxObstructionM >= 7.5);
+  const directIsShadow =
+    blockedSegments > 0 && (shadowedRouteRatio >= 0.08 || maxObstructionM >= 7.5);
+
+  // Dynamic Mobile UHF Radio Relay check when direct link experiences a terrain shadow
+  if (directIsShadow && roverRelay?.active) {
+    const roverTerrainElevM = sampleElevationBilinear(zone, roverRelay);
+    const roverHeightM = roverTerrainElevM + UHF_ROVER_RELAY_MAST_M;
+
+    const { maxObstructionM: baseToRoverObsM } = raycastObstructionMeters(
+      zone,
+      baseCoord,
+      baseHeightM,
+      roverRelay,
+      roverHeightM,
+      22
+    );
+
+    const crewCoord = astronautPos ?? pts[pts.length - 1];
+    const crewTerrainElevM = sampleElevationBilinear(zone, crewCoord);
+    const crewHeightM = crewTerrainElevM + UHF_SUIT_ANTENNA_M;
+
+    const { maxObstructionM: roverToCrewObsM } = raycastObstructionMeters(
+      zone,
+      roverRelay,
+      roverHeightM,
+      crewCoord,
+      crewHeightM,
+      22
+    );
+
+    // Check average obstruction across downstream route points via the Rover relay
+    let relayBlockedPts = 0;
+    for (const pt of pts) {
+      const ptHeightM = sampleElevationBilinear(zone, pt) + UHF_SUIT_ANTENNA_M;
+      const { maxObstructionM: directObs } = raycastObstructionMeters(
+        zone,
+        baseCoord,
+        baseHeightM,
+        pt,
+        ptHeightM,
+        14
+      );
+      const { maxObstructionM: relayObs } = raycastObstructionMeters(
+        zone,
+        roverRelay,
+        roverHeightM,
+        pt,
+        ptHeightM,
+        14
+      );
+      const effectiveObs = Math.min(directObs, Math.max(baseToRoverObsM, relayObs));
+      if (effectiveObs > 7.5) {
+        relayBlockedPts += 1;
+      }
+    }
+
+    const isRoverElevated =
+      roverTerrainElevM >= Math.min(baseTerrainElevM, crewTerrainElevM) + 4 ||
+      roverTerrainElevM >= baseTerrainElevM - 4;
+    const baseToRoverClear = baseToRoverObsM <= 9.5;
+    const roverToCrewClear = roverToCrewObsM <= 9.5;
+    const relayImprovesCoverage = relayBlockedPts < blockedSegments;
+
+    if (isRoverElevated && baseToRoverClear && (roverToCrewClear || relayImprovesCoverage)) {
+      const hopLoss = Math.max(0, baseToRoverObsM) * 0.4 + Math.max(0, roverToCrewObsM) * 0.4;
+      const relaySignal = Math.round(
+        clamp(97 - distancePenalty * 0.7 - dustPenalty - hopLoss, 78, 97)
+      );
+      return {
+        status: 'STRONG',
+        label: `STRONG (${relaySignal}% · ROVER RELAY)`,
+        signalStrengthPct: relaySignal,
+        blockedSegments: relayBlockedPts,
+        totalCheckedSegments,
+        maxObstructionM: Number(Math.max(baseToRoverObsM, roverToCrewObsM).toFixed(1)),
+        shadowedRouteRatio: Number((relayBlockedPts / totalCheckedSegments).toFixed(2)),
+        baseAntennaHeightM: UHF_BASE_ANTENNA_M,
+        suitAntennaHeightM: UHF_SUIT_ANTENNA_M,
+        relayActive: true,
+        relayElevationM: Math.round(roverTerrainElevM),
+        relaySource: 'ROVER_RELAY',
+      };
+    }
+  }
 
   return {
-    status: isShadow ? 'SHADOW' : 'STRONG',
-    label: isShadow ? 'SIGNAL SHADOW - RELAY NEEDED' : `STRONG (${rawSignal}%)`,
+    status: directIsShadow ? 'SHADOW' : 'STRONG',
+    label: directIsShadow ? 'SIGNAL SHADOW - RELAY NEEDED' : `STRONG (${rawSignal}%)`,
     signalStrengthPct: rawSignal,
     blockedSegments,
     totalCheckedSegments,
@@ -746,6 +911,8 @@ export function computeUHFCommLinkLOS(
     shadowedRouteRatio: Number(shadowedRouteRatio.toFixed(2)),
     baseAntennaHeightM: UHF_BASE_ANTENNA_M,
     suitAntennaHeightM: UHF_SUIT_ANTENNA_M,
+    relayActive: false,
+    relaySource: 'DIRECT',
   };
 }
 
