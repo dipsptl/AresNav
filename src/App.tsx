@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
+  ChevronLeft,
+  ChevronRight,
   Database,
   Download,
   Flame,
   FlaskConical,
+  Map as MapIcon,
   Mic,
   MicOff,
   Monitor,
@@ -18,6 +22,7 @@ import {
   SatelliteDish,
   ScanEye,
   ShieldCheck,
+  SlidersHorizontal,
   Square,
   Sun,
   Users,
@@ -136,6 +141,17 @@ export default function App() {
   const [collectedSamples, setCollectedSamples] = useState<CollectedSample[]>([]);
   const [activeTab, setActiveTab] = useState<'tactical' | 'analytics'>('tactical');
   const [mobileNoticeDismissed, setMobileNoticeDismissed] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setSidebarOpen(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   // Always-visible Scout Rover & Manual DRIVE ROVER teleoperation state
   const [driveRoverActive, setDriveRoverActive] = useState(false);
@@ -1464,49 +1480,251 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen flex flex-col text-slate-100 overflow-x-hidden print:h-auto print:overflow-visible">
-      {/* Full-Viewport Cosmic Mars & Earth Backdrop (Scaled to Fit Full Image) */}
+      {/* Full-Viewport Cosmic Mars & Earth Backdrop */}
       <div className="no-print fixed inset-0 z-0 pointer-events-none select-none bg-[#04060B]">
         {!bgFailed ? (
-          <img
-            src="/assets/aistudio/Untitled_Design__5__e74bfd91.png"
-            alt="Mars and Earth orbital view with sun corona and starfield"
-            referrerPolicy="no-referrer"
-            onError={() => setBgFailed(true)}
-            className="w-full h-full object-fill brightness-[0.95] contrast-[1.03]"
-          />
+          <>
+            {/* Mobile & Tablet: Top-right scaled backdrop so Earth stays compact like laptop view */}
+            <img
+              src="/assets/aistudio/Untitled_Design__5__e74bfd91.png"
+              alt="Mars and Earth orbital view with sun corona and starfield"
+              referrerPolicy="no-referrer"
+              onError={() => setBgFailed(true)}
+              className="lg:hidden absolute top-0 right-0 w-full h-[210px] sm:h-[250px] md:h-[295px] object-cover object-right-top brightness-[0.95] contrast-[1.04] [mask-image:linear-gradient(to_bottom,black_52%,transparent_100%)]"
+            />
+            {/* Desktop (lg+): Full widescreen composition */}
+            <img
+              src="/assets/aistudio/Untitled_Design__5__e74bfd91.png"
+              alt="Mars and Earth orbital view with sun corona and starfield"
+              referrerPolicy="no-referrer"
+              onError={() => setBgFailed(true)}
+              className="hidden lg:block w-full h-full object-fill object-center brightness-[0.95] contrast-[1.03]"
+            />
+          </>
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-[#140907] via-[#070B14] to-[#04060B]" />
         )}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-[#04060B]/22 to-[#04060B]/50" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-[#04060B]/20 to-[#04060B]/48" />
       </div>
 
-      {/* Mobile Viewport Friendly NASA Mission Control Notice (< 768px) */}
+      {/* Slim Mobile Viewport Notice (< 768px) */}
       {!mobileNoticeDismissed && (
         <div
           role="status"
-          className="no-print md:hidden relative z-30 flex items-center justify-between gap-2.5 px-3 py-2 bg-gradient-to-r from-[#071021]/96 via-[#0D1A33]/96 to-[#071021]/96 border-b border-sky-400/35 text-[11px] font-mono text-sky-100 shadow-[0_4px_14px_rgba(0,0,0,0.6)]"
+          className="no-print md:hidden relative z-30 flex items-center justify-between gap-2 px-2.5 py-1 bg-gradient-to-r from-[#071021]/96 via-[#0D1A33]/96 to-[#071021]/96 border-b border-sky-400/35 text-[10px] font-mono text-sky-100 shadow-[0_3px_10px_rgba(0,0,0,0.55)]"
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <Monitor className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-            <span className="leading-snug">
-              For full Tactical Map &amp; Rover Teleop experience, open on Desktop/Laptop or rotate to Landscape mode.
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Monitor className="w-3 h-3 text-orange-400 shrink-0" />
+            <span className="leading-tight truncate">
+              Best on Desktop/Laptop or Landscape mode for full Teleop view.
             </span>
           </div>
           <button
             type="button"
             onClick={() => setMobileNoticeDismissed(true)}
             aria-label="Dismiss mobile viewport notice"
-            className="p-1 rounded border border-sky-400/30 bg-slate-900/80 hover:bg-slate-800 text-sky-200 hover:text-white shrink-0 cursor-pointer transition-colors"
+            className="p-0.5 rounded border border-sky-400/30 bg-slate-900/80 hover:bg-slate-800 text-sky-200 hover:text-white shrink-0 cursor-pointer transition-colors"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-3 h-3" />
           </button>
         </div>
       )}
 
-      {/* Clean Straight Top Bar: Left Buttons | Highlighted ARESNav Logo on Blue Earth | Far-Right Record & Demo */}
-      <header className="no-print relative z-20 overflow-visible w-full px-2.5 sm:px-3.5 pt-1 pb-0.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 shrink-0">
+      {/* Compact Mobile & Tablet App Header (< lg): Left Action Buttons | Right ARESNav Logo on Compact Earth */}
+      <header className="no-print lg:hidden relative z-20 w-full px-2 sm:px-3.5 pt-1 pb-0.5 flex flex-col gap-1 shrink-0">
+        {/* Row 1: Left Action Buttons (Controls, Rec, Demo) | Right Highlighted ARESNav Logo over Earth */}
+        <div className="flex items-center justify-between gap-1.5 w-full">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                playTelemetryChirp(soundEnabled);
+                setSidebarOpen((v) => !v);
+              }}
+              aria-expanded={sidebarOpen}
+              aria-label={sidebarOpen ? 'Close Mission Controls Panel' : 'Open Mission Controls Panel'}
+              className="h-7 flex items-center gap-1 px-1.5 sm:px-2.5 rounded-md border border-white/55 border-t-white/80 bg-gradient-to-b from-white/25 via-sky-600/50 to-sky-950/90 text-white font-display text-[10px] sm:text-[11px] font-bold tracking-wide shadow-[0_2px_0_rgba(14,165,233,0.7)] cursor-pointer whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-3 h-3 text-white shrink-0" />
+              <span>Controls</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={
+                pitchActive
+                  ? () => stopPitchShowcase(true)
+                  : handleStartPitchRecording
+              }
+              className={`h-7 flex items-center justify-center gap-1 px-1.5 sm:px-2.5 rounded-md border font-display text-[10px] sm:text-[11px] font-bold tracking-wide transition-all whitespace-nowrap cursor-pointer ${
+                pitchActive
+                  ? 'bg-rose-600 border-rose-300 text-white'
+                  : 'bg-[#1A0D10]/90 border-orange-400/55 text-amber-200 hover:text-white'
+              }`}
+            >
+              {pitchActive ? (
+                <>
+                  <Square className="w-2.5 h-2.5 fill-current shrink-0" />
+                  <span>Stop</span>
+                </>
+              ) : (
+                <>
+                  <span className="sm:hidden">🎬 Rec</span>
+                  <span className="hidden sm:inline">🎬 Record Video</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={startJudgeDemo}
+              aria-pressed={demoActive}
+              className={`h-7 flex items-center justify-center gap-1 px-1.5 sm:px-2.5 rounded-md border font-display text-[10px] sm:text-[11px] font-bold tracking-wide transition-all whitespace-nowrap cursor-pointer ${
+                demoActive
+                  ? 'bg-rose-950/85 border-rose-400/75 text-rose-200'
+                  : 'bg-[#071021]/85 border-sky-400/50 text-sky-200 hover:text-white'
+              }`}
+            >
+              {demoActive ? (
+                <>
+                  <Square className="w-2.5 h-2.5 fill-current text-rose-300 shrink-0" />
+                  <span>Stop</span>
+                </>
+              ) : (
+                <span>▶ Demo</span>
+              )}
+            </button>
+          </div>
+
+          <a
+            href="#top"
+            onClick={(e) => e.preventDefault()}
+            className="relative inline-flex flex-col items-stretch w-max shrink-0 md:mr-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-md"
+          >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-x-3 -inset-y-1 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(2,6,16,0.45)_20%,transparent_80%)] blur-md"
+            />
+            <TransparentLogo
+              src="/assets/aistudio/AresNav_Marswalk_Mission_Planner_Logo_d7ab8fda.png"
+              alt="AresNav Marswalk Mission Planner"
+              hideBuiltInTagline
+              className="relative z-10 h-8 sm:h-10 w-auto object-contain select-none shrink-0 brightness-[1.2] contrast-[1.24] saturate-[1.2] drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] drop-shadow-[0_0_8px_rgba(56,189,248,0.4)]"
+            />
+            <div className="-mt-1 pl-[18%] pr-0.5 flex items-center gap-1 w-full relative z-20">
+              <span className="h-[1.5px] flex-1 bg-gradient-to-r from-cyan-400/90 to-[#8CFF3B] rounded-full" />
+              <span className="font-display font-bold italic text-[7px] sm:text-[8.5px] tracking-[0.02em] text-[#8CFF3B] whitespace-nowrap leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,1)]">
+                Marswalk Mission Planner
+              </span>
+              <span className="h-[1.5px] w-2 bg-[#8CFF3B] rounded-full" />
+            </div>
+          </a>
+        </div>
+
+        {/* Row 2 & 3 (Merged into 1 compact bar on md:, 2 compact full-width rows on mobile) */}
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-1 w-full">
+          {/* Segmented 3D White Tabs */}
+          <div
+            role="tablist"
+            aria-label="Mission Control Console Views"
+            className="h-8 grid grid-cols-2 md:flex items-center gap-1 p-0.5 rounded-lg bg-[#050A14]/90 border border-white/15 shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)] w-full md:w-auto shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'tactical'}
+              onClick={() => {
+                playTelemetryChirp(soundEnabled);
+                setActiveTab('tactical');
+              }}
+              className={`h-full flex items-center justify-center gap-1.5 px-2.5 rounded-md text-[10.5px] sm:text-[11px] font-display font-bold tracking-wide transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'tactical'
+                  ? '-translate-y-[0.5px] bg-gradient-to-b from-white/35 via-sky-500/50 to-sky-900/80 border border-white/85 border-t-white text-white shadow-[0_2px_0_rgba(14,165,233,0.78),0_4px_10px_rgba(56,189,248,0.35),inset_0_1px_1px_rgba(255,255,255,0.85)]'
+                  : 'bg-gradient-to-b from-white/14 via-slate-800/85 to-slate-950/95 border border-white/25 border-t-white/40 text-white/85 hover:text-white shadow-[0_1.5px_0_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.28)]'
+              }`}
+            >
+              <MapIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-white shrink-0" />
+              <span>Map &amp; Rover</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'analytics'}
+              onClick={() => {
+                playTelemetryChirp(soundEnabled);
+                setActiveTab('analytics');
+              }}
+              className={`h-full flex items-center justify-center gap-1.5 px-2.5 rounded-md text-[10.5px] sm:text-[11px] font-display font-bold tracking-wide transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'analytics'
+                  ? '-translate-y-[0.5px] bg-gradient-to-b from-white/35 via-orange-500/50 to-amber-900/80 border border-white/85 border-t-white text-white shadow-[0_2px_0_rgba(249,115,22,0.78),0_4px_10px_rgba(249,115,22,0.35),inset_0_1px_1px_rgba(255,255,255,0.85)]'
+                  : 'bg-gradient-to-b from-white/14 via-slate-800/85 to-slate-950/95 border border-white/25 border-t-white/40 text-white/85 hover:text-white shadow-[0_1.5px_0_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.28)]'
+              }`}
+            >
+              <BarChart3 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-white shrink-0" />
+              <span>Analytics &amp; Crew</span>
+            </button>
+          </div>
+
+          {/* Landing Zones + NASA Data + Live Mars Intel */}
+          <div className="flex items-center justify-between gap-1 w-full md:w-auto">
+            <nav
+              aria-label="Mars landing zones"
+              className="h-7 flex-1 md:flex-initial grid grid-cols-4 md:flex items-center gap-1 md:gap-2 px-1.5 sm:px-2 rounded-md bg-[#050811]/85 border border-sky-400/25"
+            >
+              {LANDING_ZONE_LIST.map((z) => {
+                const active = z.id === zoneId;
+                const shortName = z.name.split(' ')[0];
+                return (
+                  <button
+                    key={z.id}
+                    type="button"
+                    title={z.name}
+                    aria-label={z.name}
+                    onClick={() => handleSelectZone(z.id)}
+                    className={`py-0.5 text-center text-[10px] sm:text-[10.5px] font-display font-semibold tracking-wide border-b-2 transition-all whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'border-orange-400 ares-text-solar'
+                        : 'border-transparent text-slate-200 hover:text-sky-300'
+                    }`}
+                  >
+                    {shortName}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setDataDrawerOpen(true)}
+                title="Open NASA Data Sources & DONKI Space Weather Feed"
+                className="h-7 flex items-center gap-1 px-1.5 sm:px-2 rounded-md bg-gradient-to-b from-white/12 via-black/80 to-black/95 border border-white/25 border-t-white/45 text-[10px] font-display font-bold whitespace-nowrap cursor-pointer"
+              >
+                <Database className="w-3 h-3 text-orange-400 shrink-0" />
+                <span className="ares-text-solar">NASA</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playTelemetryChirp(soundEnabled);
+                  setMarsIntelDrawerOpen(true);
+                }}
+                title="Open Live Mars Planetary Intel, Perseverance Photos & USGS Landmarks"
+                className="h-7 flex items-center gap-1 px-1.5 sm:px-2 rounded-md bg-gradient-to-b from-sky-500/25 via-[#071324]/90 to-[#040914]/95 border border-cyan-400/45 text-[10px] font-display font-bold text-cyan-100 whitespace-nowrap cursor-pointer"
+              >
+                <span>📡 Intel</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Clean Straight Desktop Top Bar (lg+): Left Buttons | Highlighted ARESNav Logo on Blue Earth | Far-Right Record & Demo */}
+      <header className="no-print hidden lg:flex relative z-20 overflow-visible w-full px-3.5 pt-1 pb-0.5 flex-nowrap items-center justify-between gap-2 shrink-0">
         {/* Left Straight Button Line: Zones + View Tabs + NASA Data + Compact Live Mars Intel */}
-        <div className="order-2 lg:order-1 w-full lg:w-auto flex flex-wrap lg:flex-nowrap items-center justify-start gap-1.5 xl:gap-2 shrink-0">
+        <div className="flex flex-nowrap items-center justify-start gap-1.5 xl:gap-2 shrink-0">
           <nav
             aria-label="Mars landing zones"
             className="h-8 flex items-center gap-2 xl:gap-2.5 px-2.5 rounded-md bg-[#050811]/80 border border-sky-400/25 shrink-0"
@@ -1536,7 +1754,7 @@ export default function App() {
           <div
             role="tablist"
             aria-label="Mission Control Console Views"
-            className="h-8 flex items-center gap-1 p-0.5 rounded-md bg-[#050914]/85 border border-sky-400/30 overflow-x-auto shrink-0"
+            className="h-9 flex items-center gap-1.5 p-1 rounded-lg bg-[#050A14]/90 border border-white/15 shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)] overflow-x-auto shrink-0"
           >
             <button
               type="button"
@@ -1546,13 +1764,14 @@ export default function App() {
                 playTelemetryChirp(soundEnabled);
                 setActiveTab('tactical');
               }}
-              className={`h-full px-2 xl:px-2.5 rounded text-[10px] xl:text-[11px] font-mono font-bold tracking-wider transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`h-full flex items-center gap-1.5 px-2.5 xl:px-3 rounded-md text-[11px] xl:text-[11.5px] font-display font-bold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'tactical'
-                  ? 'bg-gradient-to-r from-sky-500/30 to-teal-500/20 border border-sky-400/75 text-white shadow-[0_0_12px_rgba(56,189,248,0.28)]'
-                  : 'border border-transparent text-slate-400 hover:text-slate-100'
+                  ? '-translate-y-[0.5px] bg-gradient-to-b from-white/35 via-sky-500/50 to-sky-900/80 border border-white/85 border-t-white text-white shadow-[0_3px_0_rgba(14,165,233,0.78),0_6px_14px_rgba(56,189,248,0.42),inset_0_1px_1px_rgba(255,255,255,0.85)]'
+                  : 'bg-gradient-to-b from-white/14 via-slate-800/85 to-slate-950/95 border border-white/25 border-t-white/40 text-white/85 hover:text-white hover:border-white/50 shadow-[0_2px_0_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.28)] active:translate-y-[1px]'
               }`}
             >
-              01 // MAP &amp; ROVER
+              <MapIcon className="w-3.5 h-3.5 text-white shrink-0" />
+              <span>Map &amp; Rover</span>
             </button>
 
             <button
@@ -1563,13 +1782,14 @@ export default function App() {
                 playTelemetryChirp(soundEnabled);
                 setActiveTab('analytics');
               }}
-              className={`h-full px-2 xl:px-2.5 rounded text-[10px] xl:text-[11px] font-mono font-bold tracking-wider transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`h-full flex items-center gap-1.5 px-2.5 xl:px-3 rounded-md text-[11px] xl:text-[11.5px] font-display font-bold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'analytics'
-                  ? 'bg-gradient-to-r from-orange-500/30 to-amber-500/20 border border-orange-400/75 text-white shadow-[0_0_12px_rgba(249,115,22,0.28)]'
-                  : 'border border-transparent text-slate-400 hover:text-slate-100'
+                  ? '-translate-y-[0.5px] bg-gradient-to-b from-white/35 via-orange-500/50 to-amber-900/80 border border-white/85 border-t-white text-white shadow-[0_3px_0_rgba(249,115,22,0.78),0_6px_14px_rgba(249,115,22,0.42),inset_0_1px_1px_rgba(255,255,255,0.85)]'
+                  : 'bg-gradient-to-b from-white/14 via-slate-800/85 to-slate-950/95 border border-white/25 border-t-white/40 text-white/85 hover:text-white hover:border-white/50 shadow-[0_2px_0_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.28)] active:translate-y-[1px]'
               }`}
             >
-              02 // ANALYTICS &amp; CREW
+              <BarChart3 className="w-3.5 h-3.5 text-white shrink-0" />
+              <span>Analytics &amp; Crew</span>
             </button>
           </div>
 
@@ -1597,11 +1817,11 @@ export default function App() {
         </div>
 
         {/* Right Group: Highlighted ARESNav Logo on Blue Earth + Compact Record Video & Demo Buttons */}
-        <div className="order-1 lg:order-2 ml-auto lg:ml-0 lg:flex-1 flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 overflow-visible">
+        <div className="lg:flex-1 flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 overflow-visible">
           <a
             href="#top"
             onClick={(e) => e.preventDefault()}
-            className="relative inline-flex flex-col items-stretch w-max lg:mr-[4%] xl:mr-[12%] 2xl:mr-[17%] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-md"
+            className="relative inline-flex flex-col items-stretch w-max lg:mr-[5%] xl:mr-[14%] 2xl:mr-[19%] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded-md"
           >
             {/* Subtle Light-Black Feathered Backdrop + Soft Cyan/Solar Rim Highlight */}
             <span
@@ -1628,7 +1848,7 @@ export default function App() {
           </a>
 
           {pitchActive ? (
-            <div className="hidden lg:flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <span className="h-8 flex items-center gap-1.5 px-2 rounded-md bg-rose-950/90 border border-rose-500/75 font-mono tabular-nums text-[10.5px] font-bold text-rose-100 shadow-[0_0_14px_rgba(244,63,94,0.4)] whitespace-nowrap">
                 <span className="inline-block w-2 h-2 rounded-full bg-rose-500 shadow-[0_0_8px_#f43f5e]" />
                 <span>
@@ -1649,7 +1869,7 @@ export default function App() {
               type="button"
               onClick={handleStartPitchRecording}
               title="Capture browser tab & record 35-second automated NASA pitch video"
-              className="hidden lg:flex h-8 items-center gap-1 px-2 rounded-md border border-orange-400/55 bg-gradient-to-b from-[#1A0D10]/90 to-[#0B0608]/95 hover:from-orange-950/85 hover:to-rose-950/90 hover:border-orange-300/85 text-amber-200 hover:text-white font-display text-[11px] font-bold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-[0_0_12px_rgba(249,115,22,0.22)]"
+              className="flex h-8 items-center gap-1 px-2 rounded-md border border-orange-400/55 bg-gradient-to-b from-[#1A0D10]/90 to-[#0B0608]/95 hover:from-orange-950/85 hover:to-rose-950/90 hover:border-orange-300/85 text-amber-200 hover:text-white font-display text-[11px] font-bold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-[0_0_12px_rgba(249,115,22,0.22)]"
             >
               <span>🎬 Record Video</span>
             </button>
@@ -1659,7 +1879,7 @@ export default function App() {
             type="button"
             onClick={startJudgeDemo}
             aria-pressed={demoActive}
-            className={`hidden lg:flex h-8 items-center gap-1.5 px-2.5 rounded-md border font-display text-[11.5px] font-bold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex h-8 items-center gap-1.5 px-2.5 rounded-md border font-display text-[11.5px] font-bold tracking-wide transition-all whitespace-nowrap shrink-0 cursor-pointer ${
               demoActive
                 ? 'bg-rose-950/85 hover:bg-rose-900/90 border-rose-400/75 text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.3)]'
                 : 'bg-[#071021]/85 hover:bg-sky-950/80 border-sky-400/45 hover:border-sky-300/80 text-sky-200 hover:text-white'
@@ -1677,12 +1897,68 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main 2-Tab Mission Control Workspace (One Unified Page Scroll + Balanced Left/Right Height) */}
-      <main className="no-print relative z-10 flex-1 flex flex-col lg:flex-row lg:items-start gap-2.5 px-2.5 sm:px-3 pb-6 pt-1 max-w-[1840px] w-full mx-auto">
-        {/* Left Control & Planning Sidebar (Slightly Roomier + Fills Left Column Cleanly) */}
-        <aside className="w-full lg:w-[286px] xl:w-[298px] shrink-0 flex flex-col gap-2">
-          {/* Row 1: Earth Delay Pill + Mobile/Tablet Record & Demo Buttons directly above SFX */}
-          <div className="grid grid-cols-[1fr_auto_auto] lg:grid-cols-1 gap-1.5 md:gap-2 items-center">
+      {/* Main 2-Tab Mission Control Workspace (No z-index on main so fixed mobile drawer sits above header cleanly) */}
+      <main
+        className={`no-print relative flex-1 flex flex-col lg:flex-row lg:items-start px-2 sm:px-3 pb-1.5 sm:pb-2 pt-0.5 max-w-[1840px] w-full mx-auto ${
+          sidebarOpen ? 'gap-1.5 lg:gap-1.5' : 'gap-1.5 lg:gap-1'
+        }`}
+      >
+        {/* Mobile Left-Edge Floating Slider Handle (Opens Left Controls Like Laptop) */}
+        {!sidebarOpen && (
+          <button
+            type="button"
+            onClick={() => {
+              playTelemetryChirp(soundEnabled);
+              setSidebarOpen(true);
+            }}
+            aria-label="Slide open left Mission Control bar"
+            className="lg:hidden fixed left-0 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center justify-center gap-1 w-6 h-20 rounded-r-lg border border-l-0 border-sky-400/60 bg-gradient-to-r from-[#071121]/95 to-[#0D1E38]/95 text-white shadow-[4px_0_18px_rgba(0,0,0,0.75)] cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4 text-sky-300" />
+            <span className="w-1 h-1 rounded-full bg-white/70" />
+            <span className="w-1 h-1 rounded-full bg-white/70" />
+          </button>
+        )}
+
+        {/* Mobile Slide-Over Backdrop (Sits Above Header cleanly) */}
+        {sidebarOpen && (
+          <div
+            role="presentation"
+            onClick={() => setSidebarOpen(false)}
+            className="lg:hidden fixed inset-0 z-[55] bg-black/75 backdrop-blur-xs"
+          />
+        )}
+
+        {/* Left Control & Planning Sidebar (Slide-Out Drawer Above Header on Mobile, Smooth Collapsible Column on Desktop) */}
+        <aside
+          aria-label="Mission Controls Sidebar"
+          className={`flex flex-col gap-2 shrink-0 transition-all duration-300 ease-out fixed inset-y-0 left-0 z-[60] w-[304px] max-w-[86vw] overflow-y-auto bg-[#060B16] border-r border-sky-400/40 p-2.5 shadow-[14px_0_44px_rgba(0,0,0,0.95)] lg:static lg:inset-auto lg:z-auto lg:max-w-none lg:overflow-visible lg:bg-transparent lg:border-0 lg:p-0 lg:shadow-none ${
+            sidebarOpen
+              ? 'translate-x-0 pointer-events-auto lg:w-[286px] xl:w-[298px] lg:opacity-100'
+              : '-translate-x-full pointer-events-none lg:translate-x-0 lg:w-0 lg:overflow-hidden lg:opacity-0'
+          }`}
+        >
+          {/* Mobile Drawer Top Close Slider Header */}
+          <div className="lg:hidden flex items-center justify-between pb-1.5 mb-0.5 border-b border-slate-800">
+            <span className="font-display text-xs font-bold tracking-wider text-sky-300 flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              MISSION CONTROLS
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                playTelemetryChirp(soundEnabled);
+                setSidebarOpen(false);
+              }}
+              className="flex items-center gap-1 px-2 py-1 rounded border border-white/30 bg-slate-800/90 hover:bg-slate-700 text-white font-display text-[10.5px] font-bold cursor-pointer"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              <span>Close</span>
+            </button>
+          </div>
+
+          {/* Row 1: Earth Delay Pill */}
+          <div className="hidden lg:grid grid-cols-1 gap-1.5 items-center">
             <div className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-full ares-panel border border-sky-400/35 font-mono tabular-nums text-[9.5px] sm:text-[10px] font-semibold tracking-tight whitespace-nowrap">
               <SatelliteDish className="w-3 h-3 text-sky-400 shrink-0" />
               <span className="text-slate-200">
@@ -1691,49 +1967,6 @@ export default function App() {
                 <span className="text-emerald-300">AUTONOMOUS AI</span>
               </span>
             </div>
-
-            <button
-              type="button"
-              onClick={
-                pitchActive
-                  ? () => stopPitchShowcase(true)
-                  : handleStartPitchRecording
-              }
-              className={`lg:hidden flex items-center justify-center gap-1 px-2.5 py-1 md:py-1.5 rounded-md border font-display text-[11px] md:text-xs font-bold tracking-wide transition-all whitespace-nowrap cursor-pointer ${
-                pitchActive
-                  ? 'bg-rose-600 border-rose-300 text-white shadow-[0_0_14px_rgba(244,63,94,0.45)]'
-                  : 'bg-[#1A0D10]/90 border-orange-400/55 text-amber-200 hover:text-white'
-              }`}
-            >
-              {pitchActive ? (
-                <>
-                  <Square className="w-2.5 h-2.5 fill-current shrink-0" />
-                  <span>{pitchRecording ? 'Stop & Save' : 'Stop'}</span>
-                </>
-              ) : (
-                <span>🎬 Record</span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={startJudgeDemo}
-              aria-pressed={demoActive}
-              className={`lg:hidden flex items-center justify-center gap-1 min-w-[74px] px-2.5 py-1 md:py-1.5 rounded-md border font-display text-[11px] md:text-xs font-bold tracking-wide transition-all whitespace-nowrap cursor-pointer ${
-                demoActive
-                  ? 'bg-rose-950/85 hover:bg-rose-900/90 border-rose-400/75 text-rose-200 shadow-[0_0_14px_rgba(244,63,94,0.35)]'
-                  : 'bg-[#071021]/85 hover:bg-sky-950/80 border-sky-400/50 hover:border-sky-300/85 text-sky-200 hover:text-white shadow-[0_0_14px_rgba(56,189,248,0.24)]'
-              }`}
-            >
-              {demoActive ? (
-                <>
-                  <Square className="w-2.5 h-2.5 fill-current text-rose-300 shrink-0" />
-                  <span>Stop</span>
-                </>
-              ) : (
-                <span>▶ Demo</span>
-              )}
-            </button>
           </div>
 
           {/* Row 2: Visor HUD, SFX & ARES-AI Voice Toggles */}
@@ -2304,8 +2537,31 @@ export default function App() {
           </section>
         </aside>
 
-        {/* Right Main Viewport: Flows in Unified Page Scroll for Wide, Unobstructed Mars Map */}
-        <div className="flex-1 flex flex-col min-w-0">
+        {/* Desktop Professional Vertical Open/Close Slider Handle Between Left Bar & Mars Map */}
+        <div className="hidden lg:flex shrink-0 self-stretch items-start pt-36">
+          <button
+            type="button"
+            onClick={() => {
+              playTelemetryChirp(soundEnabled);
+              setSidebarOpen((v) => !v);
+            }}
+            aria-expanded={sidebarOpen}
+            aria-label={sidebarOpen ? 'Collapse Left Control Bar' : 'Open Left Control Bar'}
+            title={sidebarOpen ? 'Slide Close Controls Bar' : 'Slide Open Controls Bar'}
+            className="sticky top-36 flex flex-col items-center justify-center gap-1.5 w-5 h-24 rounded-md border border-white/25 border-t-white/45 bg-gradient-to-b from-white/12 via-[#0A1324]/95 to-[#050912]/95 hover:from-sky-500/30 hover:border-sky-300/80 text-white shadow-[0_4px_14px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.25)] transition-all cursor-pointer group"
+          >
+            <span className="w-1 h-1 rounded-full bg-white/50 group-hover:bg-sky-300" />
+            {sidebarOpen ? (
+              <ChevronLeft className="w-3.5 h-3.5 text-white group-hover:text-sky-200" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5 text-sky-300 group-hover:text-white" />
+            )}
+            <span className="w-1 h-1 rounded-full bg-white/50 group-hover:bg-sky-300" />
+          </button>
+        </div>
+
+        {/* Right Main Viewport: Fills remaining viewport space cleanly across Mobile, Tablet & Desktop */}
+        <div className="order-2 lg:order-none flex-1 flex flex-col min-w-0 min-h-0">
           {activeTab === 'tactical' ? (
             <MarsMapCanvas
               zone={zone}
