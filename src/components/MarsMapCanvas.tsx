@@ -863,29 +863,35 @@ export const MarsMapCanvas: React.FC<MarsMapCanvasProps> = ({
 
   return (
     <div className="relative flex flex-col w-full shrink-0 ares-panel !border-2 !border-black ring-1 ring-sky-400/20 shadow-[0_12px_36px_rgba(0,0,0,0.85)] rounded-lg overflow-hidden">
-      {/* Map Header Utility Bar */}
-      <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 px-2.5 sm:px-3.5 py-1 sm:py-1.5 bg-[#070B14]/85 border-b border-sky-500/20 shrink-0">
-        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
-          <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-400 shrink-0" />
-          <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-slate-300 min-w-0 truncate">
-            <span className="font-display font-bold text-xs sm:text-sm ares-text-metallic whitespace-nowrap">
-              {zone.name}
-            </span>
-            <span className="text-slate-500 hidden sm:inline shrink-0" aria-hidden="true">·</span>
-            <span className="text-slate-300 truncate hidden sm:inline">{zone.regionSubtitle}</span>
-            <span className="hidden 2xl:inline text-slate-600 shrink-0" aria-hidden="true">·</span>
-            <span className="hidden 2xl:inline font-mono tabular-nums text-emerald-400 whitespace-nowrap shrink-0">
-              {zone.mapWidthKm.toFixed(1)} × {zone.mapHeightKm.toFixed(2)} km sector
-            </span>
+      {/* Compact Map Header Utility Bar */}
+      <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-1 sm:gap-2 px-2 sm:px-3 py-1 bg-[#070B14]/90 border-b border-sky-500/20 shrink-0">
+        <div className="flex items-center justify-between sm:justify-start gap-2 min-w-0 w-full sm:w-auto sm:flex-1">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-400 shrink-0" />
+            <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-slate-300 min-w-0 truncate">
+              <span className="font-display font-bold text-xs sm:text-sm ares-text-metallic whitespace-nowrap">
+                {zone.name}
+              </span>
+              <span className="text-slate-500 hidden sm:inline shrink-0" aria-hidden="true">·</span>
+              <span className="text-slate-300 truncate hidden sm:inline">{zone.regionSubtitle}</span>
+              <span className="hidden 2xl:inline text-slate-600 shrink-0" aria-hidden="true">·</span>
+              <span className="hidden 2xl:inline font-mono tabular-nums text-emerald-400 whitespace-nowrap shrink-0">
+                {zone.mapWidthKm.toFixed(1)} × {zone.mapHeightKm.toFixed(2)} km sector
+              </span>
+            </div>
           </div>
+
+          <span className="sm:hidden font-mono tabular-nums text-[10px] text-emerald-400 whitespace-nowrap shrink-0">
+            {zone.mapWidthKm.toFixed(0)}×{zone.mapHeightKm.toFixed(1)} km
+          </span>
         </div>
 
-        {/* Zoom, Reset & DRIVE ROVER Controls (Original Position) + Compact 2D/3D Switch */}
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        {/* Zoom, Reset & DRIVE ROVER Controls + Compact 2D/3D Switch */}
+        <div className="flex items-center justify-between sm:justify-end gap-1 sm:gap-1.5 w-full sm:w-auto shrink-0">
           <div
             role="group"
             aria-label="Map view mode"
-            className="inline-flex items-center p-0.5 rounded-md border border-sky-500/35 bg-[#050811] mr-0.5 sm:mr-1"
+            className="inline-flex items-center p-0.5 rounded-md border border-sky-500/35 bg-[#050811]"
           >
             <button
               type="button"
@@ -917,59 +923,62 @@ export const MarsMapCanvas: React.FC<MarsMapCanvasProps> = ({
             </button>
           </div>
 
-          <span className="text-[10px] sm:text-[11px] font-mono tabular-nums text-orange-300 mr-1 sm:mr-1.5">
-            {viewMode === '3d' ? '3D' : `${zoom.toFixed(2)}×`}
-          </span>
-          <button
-            type="button"
-            onClick={() => adjustZoom(-0.35)}
-            disabled={viewMode === '2d' && zoom <= 1}
-            aria-label="Zoom out map"
-            className="p-1.5 rounded-md border border-sky-500/35 bg-gradient-to-b from-slate-800/80 to-slate-950/90 text-sky-200 hover:text-white hover:border-sky-400 disabled:opacity-40 transition-all cursor-pointer"
-          >
-            <ZoomOut className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => adjustZoom(0.35)}
-            disabled={viewMode === '2d' && zoom >= 2.75}
-            aria-label="Zoom in map"
-            className="p-1.5 rounded-md border border-sky-500/35 bg-gradient-to-b from-slate-800/80 to-slate-950/90 text-sky-200 hover:text-white hover:border-sky-400 disabled:opacity-40 transition-all cursor-pointer"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (viewMode === '3d') {
-                setReset3dSignal((s) => s + 1);
-              } else {
-                setZoom(1);
-                setPan({ x: 0, y: 0 });
-              }
-            }}
-            aria-label="Reset map view"
-            className="px-2 py-1 rounded-md border border-orange-500/40 bg-gradient-to-b from-orange-950/50 to-slate-950/90 text-[10.5px] sm:text-[11px] font-medium text-orange-200 hover:text-white hover:border-orange-400 transition-all whitespace-nowrap cursor-pointer flex items-center gap-1"
-          >
-            <Maximize2 className="w-3 h-3 text-orange-300" />
-            Reset View
-          </button>
-          {onToggleDriveRover && (
+          <div className="flex items-center gap-1">
+            <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-orange-300 mr-1">
+              {viewMode === '3d' ? '3D' : `${zoom.toFixed(2)}×`}
+            </span>
             <button
               type="button"
-              onClick={onToggleDriveRover}
-              aria-pressed={driveRoverActive}
-              title="Toggle manual Scout Rover driving (WASD / Arrow Keys / Mini D-Pad)"
-              className={`px-2.5 py-1 rounded-md border text-[10.5px] sm:text-[11px] font-display font-bold tracking-wide transition-all whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                driveRoverActive
-                  ? 'border-teal-400 bg-teal-500/25 text-teal-100 shadow-[0_0_14px_rgba(45,212,191,0.35)]'
-                  : 'border-teal-500/40 bg-gradient-to-b from-teal-950/50 to-slate-950/90 text-teal-200 hover:text-white hover:border-teal-400'
-              }`}
+              onClick={() => adjustZoom(-0.35)}
+              disabled={viewMode === '2d' && zoom <= 1}
+              aria-label="Zoom out map"
+              className="p-1 rounded-md border border-sky-500/35 bg-gradient-to-b from-slate-800/80 to-slate-950/90 text-sky-200 hover:text-white hover:border-sky-400 disabled:opacity-40 transition-all cursor-pointer"
             >
-              <Bot className="w-3.5 h-3.5 text-teal-300 shrink-0" />
-              <span>{driveRoverActive ? 'DRIVE ROVER: ON' : 'DRIVE ROVER'}</span>
+              <ZoomOut className="w-3.5 h-3.5" />
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => adjustZoom(0.35)}
+              disabled={viewMode === '2d' && zoom >= 2.75}
+              aria-label="Zoom in map"
+              className="p-1 rounded-md border border-sky-500/35 bg-gradient-to-b from-slate-800/80 to-slate-950/90 text-sky-200 hover:text-white hover:border-sky-400 disabled:opacity-40 transition-all cursor-pointer"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (viewMode === '3d') {
+                  setReset3dSignal((s) => s + 1);
+                } else {
+                  setZoom(1);
+                  setPan({ x: 0, y: 0 });
+                }
+              }}
+              aria-label="Reset map view"
+              className="px-1.5 sm:px-2 py-0.5 rounded-md border border-orange-500/40 bg-gradient-to-b from-orange-950/50 to-slate-950/90 text-[10px] sm:text-[11px] font-medium text-orange-200 hover:text-white hover:border-orange-400 transition-all whitespace-nowrap cursor-pointer flex items-center gap-1"
+            >
+              <Maximize2 className="w-3 h-3 text-orange-300 shrink-0" />
+              <span className="sm:hidden">Reset</span>
+              <span className="hidden sm:inline">Reset View</span>
+            </button>
+            {onToggleDriveRover && (
+              <button
+                type="button"
+                onClick={onToggleDriveRover}
+                aria-pressed={driveRoverActive}
+                title="Toggle manual Scout Rover driving (WASD / Arrow Keys / Mini D-Pad)"
+                className={`px-2 py-0.5 rounded-md border text-[10px] sm:text-[11px] font-display font-bold tracking-wide transition-all whitespace-nowrap cursor-pointer flex items-center gap-1 ${
+                  driveRoverActive
+                    ? 'border-teal-400 bg-teal-500/25 text-teal-100 shadow-[0_0_14px_rgba(45,212,191,0.35)]'
+                    : 'border-teal-500/40 bg-gradient-to-b from-teal-950/50 to-slate-950/90 text-teal-200 hover:text-white hover:border-teal-400'
+                }`}
+              >
+                <Bot className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+                <span>{driveRoverActive ? 'ROVER ON' : 'DRIVE ROVER'}</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1019,7 +1028,7 @@ export const MarsMapCanvas: React.FC<MarsMapCanvasProps> = ({
               }
             : undefined
         }
-        className={`relative w-full aspect-[4/3] min-h-[300px] sm:aspect-[16/10] lg:aspect-auto lg:h-[640px] xl:h-[720px] 2xl:h-[780px] bg-[#05070C] overflow-hidden select-none ${
+        className={`relative w-full h-[max(440px,calc(100dvh-235px))] sm:h-[max(500px,calc(100dvh-225px))] md:h-[max(620px,calc(100dvh-178px))] lg:h-[max(660px,calc(100vh-142px))] bg-[#05070C] overflow-hidden select-none ${
           viewMode === '3d'
             ? 'cursor-grab active:cursor-grabbing'
             : clickMode === 'inspect'
@@ -1058,7 +1067,7 @@ export const MarsMapCanvas: React.FC<MarsMapCanvasProps> = ({
           />
         ) : (
         <div
-          className="relative w-full h-full transition-transform duration-100 ease-out"
+          className="absolute inset-0 transition-transform duration-100 ease-out"
           style={{
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
             transformOrigin: 'center center',
@@ -2278,14 +2287,14 @@ export const MarsMapCanvas: React.FC<MarsMapCanvasProps> = ({
         )}
       </div>
 
-      {/* Clean Docked Live Status & Execution Bar (Zero Terrain/HUD Overlap) */}
+      {/* Compact Docked Live Status & Execution Bar */}
       {liveStatusStrip && (
         <div
           data-poi="true"
-          className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-1.5 bg-[#070C17]/95 border-t border-sky-500/20 shrink-0"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-2 px-2 sm:px-3 py-1 bg-[#070C17]/95 border-t border-sky-500/20 shrink-0"
         >
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums text-[11px]">
-            <span className="flex items-center gap-1.5">
+          <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-3 font-mono tabular-nums text-[10px] sm:text-[11px] w-full sm:w-auto">
+            <span className="flex items-center gap-1">
               <span className="text-slate-400">O₂</span>
               <strong
                 className={
@@ -2296,8 +2305,8 @@ export const MarsMapCanvas: React.FC<MarsMapCanvasProps> = ({
               </strong>
             </span>
             <span className="text-slate-600" aria-hidden="true">·</span>
-            <span className="flex items-center gap-1.5">
-              <BatteryCharging className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <span className="flex items-center gap-1">
+              <BatteryCharging className="w-3 h-3 text-sky-400 shrink-0" />
               <span className="text-slate-400">PLSS</span>
               <strong
                 className={
@@ -2308,9 +2317,9 @@ export const MarsMapCanvas: React.FC<MarsMapCanvasProps> = ({
               </strong>
             </span>
             <span className="text-slate-600" aria-hidden="true">·</span>
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1">
               <Radio
-                className={`w-3.5 h-3.5 shrink-0 ${
+                className={`w-3 h-3 shrink-0 ${
                   liveStatusStrip.uhfStatus === 'STRONG'
                     ? 'text-emerald-400'
                     : 'text-amber-400'
@@ -2329,7 +2338,7 @@ export const MarsMapCanvas: React.FC<MarsMapCanvasProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 ml-auto shrink-0">
+          <div className="grid grid-cols-[1fr_auto_1fr] sm:flex items-center gap-1.5 w-full sm:w-auto sm:ml-auto shrink-0">
             <button
               type="button"
               data-poi="true"
@@ -2337,7 +2346,7 @@ export const MarsMapCanvas: React.FC<MarsMapCanvasProps> = ({
                 e.stopPropagation();
                 liveStatusStrip.onToggleSimulation();
               }}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 border border-sky-300/45 text-white font-display text-[10.5px] font-bold tracking-wider transition-all whitespace-nowrap cursor-pointer"
+              className="h-7 flex items-center justify-center gap-1 px-2.5 rounded-md bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 border border-sky-300/45 text-white font-display text-[10px] sm:text-[10.5px] font-bold tracking-wider transition-all whitespace-nowrap cursor-pointer"
             >
               {liveStatusStrip.isSimulating && !liveStatusStrip.isPaused ? (
                 <>
@@ -2361,7 +2370,7 @@ export const MarsMapCanvas: React.FC<MarsMapCanvasProps> = ({
               }}
               aria-label="Reset mission simulation"
               title="Reset EVA & Scout Rover"
-              className="p-1.5 rounded-md border border-slate-600/80 bg-slate-900/90 hover:border-sky-400 text-sky-200 hover:text-white transition-colors cursor-pointer"
+              className="h-7 w-7 rounded-md border border-slate-600/80 bg-slate-900/90 hover:border-sky-400 text-sky-200 hover:text-white transition-colors cursor-pointer flex items-center justify-center"
             >
               <RotateCcw className="w-3 h-3" />
             </button>
@@ -2373,7 +2382,7 @@ export const MarsMapCanvas: React.FC<MarsMapCanvasProps> = ({
                 e.stopPropagation();
                 liveStatusStrip.onTriggerSolarStorm();
               }}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-display text-[10.5px] font-bold tracking-wider transition-all whitespace-nowrap cursor-pointer ${
+              className={`h-7 flex items-center justify-center gap-1 px-2.5 rounded-md border font-display text-[10px] sm:text-[10.5px] font-bold tracking-wider transition-all whitespace-nowrap cursor-pointer ${
                 liveStatusStrip.hazardActive
                   ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-300/50 text-white'
                   : 'bg-gradient-to-r from-orange-600 to-rose-600 hover:from-orange-500 hover:to-rose-500 border-amber-300/45 text-white'
@@ -2396,8 +2405,8 @@ export const MarsMapCanvas: React.FC<MarsMapCanvasProps> = ({
       )}
 
       {/* Compact Map Legend Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-1.5 bg-[#0A0F19] border-t border-slate-800/90 text-[10px] text-slate-400 shrink-0">
-        <div className="flex flex-wrap items-center gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 px-2 sm:px-3 py-1 bg-[#0A0F19] border-t border-slate-800/90 text-[9.5px] sm:text-[10px] text-slate-400 shrink-0">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="flex items-center gap-1.5 text-emerald-300/90">
             <span className="inline-block w-3 h-0.5 bg-emerald-400" />
             Safest
